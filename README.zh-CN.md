@@ -1,5 +1,5 @@
 [English](README.md) | 简体中文
-<!-- translated-from: README.md sha256=36d1d0e68abed9e4fa4aeed9b580d1be9ef2d5346e36e5a34768621332b47b95 -->
+<!-- translated-from: README.md sha256=83f9bc60de3f4c9bee6150097c66dab7cd7e8a7012504185776255dfd4982d2a -->
 
 <div align="center">
 
@@ -7,8 +7,8 @@
 
 <h1>Eitri</h1>
 
-<p><b>你自己的 Neovim，像 tmux 一样平铺，放在一个能渲染的图形窗口里。</b></p>
-<p>Neovim、编程 agent、渲染好的 Markdown、终端，还有你自己做的网页面板，平铺在一个窗口里，用 vim 和 tmux 的键来操作。</p>
+<p><b>不用离开 Neovim，我们把 agent 和 Markdown 带到你面前。</b></p>
+<p>还是你熟悉的按键，像 tmux 一样平铺，跑在原生界面里。</p>
 
 <p>
 <a href="https://eitri.cc/zh/">官网</a> ·
@@ -33,7 +33,8 @@ curl --proto '=https' --proto-redir '=https' --tlsv1.2 -sSfL https://github.com/
 eitri ~/path/to/project
 ```
 
-需要 x86_64 Linux 和 Wayland、Neovim 0.11 或更新，以及你自己装好的 Claude Code、Codex 或 ACP agent。
+Eitri 是一个给你自己的 Neovim 用的 Linux 原生图形界面，带编程 agent、渲染好的 Markdown 和 tmux 式平铺。
+它需要 x86_64 上的 Wayland、Neovim 0.11 或更新，以及你装好的 Claude Code、Codex 或 ACP agent。
 Arch 上装 AUR 的 [`eitri-bin`](https://aur.archlinux.org/packages/eitri-bin)。安装包和从源码构建：[INSTALL.zh-CN.md](INSTALL.zh-CN.md)。
 
 ## 为什么试试

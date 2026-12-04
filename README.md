@@ -6,8 +6,8 @@ English | [简体中文](README.zh-CN.md)
 
 <h1>Eitri</h1>
 
-<p><b>Your own Neovim, tiled like tmux, in a GUI that renders.</b></p>
-<p>Neovim, coding agents, rendered Markdown, terminals and web pages you build yourself, tiled in one window and driven by vim and tmux keys.</p>
+<p><b>You don't have to leave Neovim. We bring agents and Markdown to you.</b></p>
+<p>With the motions you already know, tiled like tmux in a native GUI.</p>
 
 <p>
 <a href="https://eitri.cc">Website</a> ·
@@ -32,7 +32,8 @@ curl --proto '=https' --proto-redir '=https' --tlsv1.2 -sSfL https://github.com/
 eitri ~/path/to/project
 ```
 
-Linux x86_64 on Wayland, Neovim 0.11 or newer, and Claude Code, Codex or an ACP agent you have installed.
+Eitri is a native Linux GUI for your own Neovim, with coding agents, rendered Markdown and tmux-style tiling.
+It needs Wayland on x86_64, Neovim 0.11+ and an installed Claude Code, Codex or ACP agent.
 On Arch: [`eitri-bin`](https://aur.archlinux.org/packages/eitri-bin). Packages and source builds: [INSTALL.md](INSTALL.md).
 
 ## Why try it
