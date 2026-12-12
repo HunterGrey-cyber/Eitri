@@ -2006,6 +2006,7 @@ pub fn serialize_review_for_js(
                 "binary": file.binary,
                 "tooLarge": file.too_large,
                 "nested": file.nested,
+                "ignored": file.ignored,
             })
         })
         .collect();

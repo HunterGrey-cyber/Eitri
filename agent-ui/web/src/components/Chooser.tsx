@@ -267,7 +267,7 @@ export function Chooser({
    *  either way, so mount still focuses). Re-focuses whichever of the rename input, the filter
    *  input or the root currently has the live control, on every bump from `App` -- not just once.
    *  No `select()` here (that would clobber a half-typed rename/filter value on a mere re-focus);
-   *  the `[renaming]` effect below still selects, since ITS trigger really is a fresh rename. */
+   *  the `[renamingTab]` effect below still selects, since ITS trigger really is a fresh rename. */
   useEffect(() => {
     if (renaming !== null) renameRef.current?.focus();
     else if (filtering) filterRef.current?.focus();
@@ -278,12 +278,15 @@ export function Chooser({
     if (filtering) filterRef.current?.focus();
     else if (renaming === null) rootRef.current?.focus();
   }, [filtering, renaming]);
+  // Keyed on the tab being renamed, not on the `renaming` object: every keystroke makes a new object, and selecting
+  // again would make the next key replace everything typed so far.
+  const renamingTab = renaming?.tab ?? null;
   useEffect(() => {
-    if (renaming !== null) {
+    if (renamingTab !== null) {
       renameRef.current?.focus();
       renameRef.current?.select();
     }
-  }, [renaming]);
+  }, [renamingTab]);
   useEffect(() => {
     rootRef.current?.querySelector(".chooser-row.current")?.scrollIntoView({ block: "nearest" });
   }, [cursor, filter]);

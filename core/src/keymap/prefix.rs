@@ -1,7 +1,8 @@
 //! The prefix: stock tmux's `Ctrl+b` by default, or whatever `init.lua`'s `eitri.keymap.prefix` set,
 //! then one key looked up in the effective prefix table (`Keymap`). The table is data; this file is
 //! the state machine tmux runs over it: arm on the prefix, run the key's action, stay in a 500ms
-//! repeat window after a `-r` binding, swallow an unbound key and end the wait, `Esc` cancels.
+//! repeat window after a `-r` binding (except a zoom, a toggle, which opens none and ends one it ran in), swallow an
+//! unbound key and end the wait, `Esc` cancels.
 //!
 //! After a split key (`split.right`/`split.below`, `%`/`"` by default) the prefix waits for a module
 //! key -- `e a t` and each Lua panel's `key` -- and a capital is taken for its lowercase when no Lua
@@ -310,8 +311,13 @@ impl Prefix {
             .or_else(|| built_in().filter(keep))
     }
 
-    /// The run a repeatable `action` starts or goes on with, from a press at `now`.
+    /// The run a repeatable `action` starts or goes on with, from a press at `now`. An action that opens no window
+    /// (`Action::opens_repeat_window`: a zoom) also ends one it ran in: a `j` typed right after `bind -r m resize-pane -Z`
+    /// is the zoomed module's, not a resize of a layout the zoom hides.
     fn run_state(press: Press, action: &Action, now: Instant) -> State {
+        if !action.opens_repeat_window() {
+            return State::Idle;
+        }
         let on_ctrl = matches!(press, Press::Key(key) | Press::ShiftTyped(key) if key.ctrl);
         State::Repeat {
             until: now + REPEAT_TIME,
@@ -936,6 +942,72 @@ mod tests {
             p.press(key("C-0"), K2, t0 + Duration::from_secs(3)),
             all(TextChange::Reset)
         );
+    }
+
+    /// `bind -r m resize-pane -Z` with `bind -r j resize-pane -D`: tmux would read a `j` right after the zoom as a resize.
+    fn zoom_and_resize_repeatable() -> Prefix {
+        let set = |key: &str, action: &str| KeymapOp::Set {
+            table: "prefix".into(),
+            key: key.into(),
+            action: action.into(),
+            opts: vec![("repeatable".into(), crate::keymap::OptValue::Bool(true))],
+        };
+        let ops = [set("m", "zoom"), set("j", "resize.down")];
+        with(Keymap::apply_user(&ops, &[]).unwrap(), &[])
+    }
+
+    /// A zoom is a toggle: a repeatable binding of it opens no repeat window, so the key after it reaches the module the
+    /// zoom put on screen.
+    #[test]
+    fn a_repeatable_zoom_opens_no_repeat_window() {
+        let t0 = Instant::now();
+        let mut p = armed(zoom_and_resize_repeatable(), t0);
+        assert_eq!(p.press(key("m"), K1, t0), run(Action::Zoom));
+        p.release(K1);
+        assert_eq!(p.press(key("j"), K2, t0 + Duration::from_millis(16)), Outcome::Pass);
+        p.release(K2);
+        assert_eq!(p.press(key("j"), K2, t0 + Duration::from_millis(100)), Outcome::Pass);
+    }
+
+    /// A zoom reached inside another key's repeat window still runs, and ends the window.
+    #[test]
+    fn a_zoom_inside_a_repeat_window_ends_it() {
+        let t0 = Instant::now();
+        let mut p = armed(zoom_and_resize_repeatable(), t0);
+        assert!(matches!(
+            p.press(key("j"), K2, t0),
+            Outcome::Run(PrefixCommand::Run(Action::Resize {
+                dir: Direction::Down,
+                ..
+            }))
+        ));
+        p.release(K2);
+        let t1 = t0 + Duration::from_millis(100);
+        assert_eq!(p.press(key("m"), K1, t1), run(Action::Zoom));
+        p.release(K1);
+        assert_eq!(p.press(key("j"), K2, t1 + Duration::from_millis(50)), Outcome::Pass);
+    }
+
+    /// Holding the zoom key toggles once: its auto-repeat is swallowed, not a second zoom.
+    #[test]
+    fn a_held_repeatable_zoom_toggles_once() {
+        let t0 = Instant::now();
+        let mut p = armed(zoom_and_resize_repeatable(), t0);
+        assert_eq!(p.press(key("m"), K1, t0), run(Action::Zoom));
+        assert_eq!(p.press(key("m"), K1, t0 + Duration::from_millis(250)), Outcome::Swallow);
+        assert_eq!(p.press(key("m"), K1, t0 + Duration::from_millis(290)), Outcome::Swallow);
+        p.release(K1);
+        assert_eq!(p.press(key("m"), K1, t0 + Duration::from_millis(350)), Outcome::Pass);
+    }
+
+    /// A second press of the zoom key right after the first is the module's too: only the prefix zooms again.
+    #[test]
+    fn a_second_zoom_key_after_a_repeatable_zoom_reaches_the_module() {
+        let t0 = Instant::now();
+        let mut p = armed(zoom_and_resize_repeatable(), t0);
+        assert_eq!(p.press(key("m"), K1, t0), run(Action::Zoom));
+        p.release(K1);
+        assert_eq!(p.press(key("m"), K1, t0 + Duration::from_millis(100)), Outcome::Pass);
     }
 
     #[test]

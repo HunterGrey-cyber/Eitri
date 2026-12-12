@@ -165,7 +165,7 @@ async function start() {
       if (action === "note.back") { host.call("layout.focus", { target: "editor" }); return true; }
       return false;
     },
-    initial: { timeoutlen: hello.timeoutlen, hasKeys: true, prefix: hello.prefix, settings: hello.keys_settings },
+    initial: { timeoutlen: hello.timeoutlen, prefix: hello.prefix, settings: hello.keys_settings },
   });
 }
 

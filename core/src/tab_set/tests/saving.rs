@@ -254,6 +254,14 @@ fn a_remote_tab_is_saved_apart_with_where_its_agent_is() {
     assert_eq!(saved.remote.len(), 1);
     assert_eq!(saved.remote[0].helper, helper);
     assert_eq!(saved.remote[0].provider_session_id.as_deref(), Some("claude-1"));
+    // The remote entry keeps no draft, so text typed and not sent goes with the window: its close asks about it.
+    set.set_draft(tab, "fix the retry");
+    assert_eq!(
+        set.unsaved_draft_count(true, &Default::default()),
+        1,
+        "a saved remote tab does not bring its draft back"
+    );
+    set.set_draft(tab, "");
     provider.set_remote(Some(agent::RemoteEnding::AgentGone), Some(helper));
     assert!(
         set.saved_snapshot(PROJECT).unwrap().remote.is_empty(),

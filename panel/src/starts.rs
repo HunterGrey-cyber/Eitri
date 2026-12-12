@@ -750,12 +750,15 @@ pub(super) fn report_sessions_that_never_opened(state: &mut AgentPanelState, scr
         .tabs()
         .iter()
         .filter(|t| !t.session.reported_start_failure)
-        .filter(|t| !super::remote_tabs::ending_still_asked_about(view, t.id))
+        // The end is read before the question's check: the ingestion thread can fold it between the two reads, and
+        // a terminal state stays, so the check then sees the end it is about (the other order fails a remote tab
+        // whose end the check had not seen yet, before it is asked about).
         .filter_map(|t| {
             t.live()
                 .and_then(AgentBackend::terminated_before_opening)
                 .map(|r| (t.id, r))
         })
+        .filter(|(tab, _)| !super::remote_tabs::ending_still_asked_about(view, *tab))
         .collect();
     for (tab, reason) in failed {
         let message = never_opened_message(&reason);

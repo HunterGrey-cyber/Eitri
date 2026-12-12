@@ -213,7 +213,7 @@ with the rewrite, so their original commits are no longer in this repository. Th
 | 0.2.1 | [`1d32fd31eca9`](https://github.com/HunterGrey-cyber/eitri/commit/1d32fd31eca9dfe6f6ea8ac169144b7ac3bc7953) |
 | 0.2.2 | [`826cb50fd82f`](https://github.com/HunterGrey-cyber/eitri/commit/826cb50fd82fa763563dc10aad74dc9ec4a467eb) |
 | 0.3.0 | [`d92a84d60ad4`](https://github.com/HunterGrey-cyber/eitri/commit/d92a84d60ad43e755231099c7b8bc2e3985a5757) |
-| `v0.4.0` and later | the tagged commit, which is on `main` |
+| `v0.4.0` and later | the tagged commit: on `main` for a minor release; for a patch release (`v0.4.1`) on its minor's branch (`release/0.4`), and its changes reach `main` with the next minor release |
 
 A tagged release commit (`v0.4.0` and later) builds with `cargo build --locked`. Every other commit
 on `main`, including the four above, is a snapshot: its `neovide` submodule points at the nearest

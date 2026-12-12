@@ -105,7 +105,8 @@ function FileEntry({ file, state, cursor }: { file: ReviewFile; state: ReviewSta
     <div className="review-file" data-path={file.path}>
       <Row kind="review-file" sign={originSign(file)} current={cursor === stopKey({ kind: "file", path: file.path })} navStop="file">
         <span className="review-path">{file.path}</span>
-        <span className="review-counts">{counts(file.added, file.removed)}</span>
+        {/* Nothing was compared for an ignored path or a nested repository (its entry has no lines), so no count: `+0 −0` would read as no change. */}
+        <span className="review-counts">{file.ignored || file.nested ? "" : counts(file.added, file.removed)}</span>
         {flags.map((flag) => (
           <span key={flag} className="review-file-flag">
             {flag}

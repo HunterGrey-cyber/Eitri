@@ -645,7 +645,10 @@ mod tests {
     use super::*;
     use std::io::BufRead;
 
-    const T: Duration = Duration::from_secs(2);
+    /// How long a test waits for something that is expected to happen. Only a hang ends a wait this long, so it
+    /// is generous: on a loaded machine the link's reader thread can be scheduled seconds after the socket closed.
+    /// No test here waits for it to run out.
+    const T: Duration = Duration::from_secs(60);
 
     type Linked = (NvimLink, Receiver<LinkEvent>, UnixStream, BufReader<UnixStream>);
 

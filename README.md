@@ -50,7 +50,7 @@ New here? [Getting started](https://eitri.cc/docs/getting-started/) goes from th
 
 ## Limits
 
-Eitri 0.4.0 is an early release and not yet stable: the `init.lua` API and default keys may change during 0.x.
+Eitri 0.4.1 is an early release and not yet stable: the `init.lua` API and default keys may change during 0.x.
 It runs only on Linux x86_64 for now (macOS is in progress), and it uses more memory than native Neovide.
 The installer builds the agent sidecar on your machine (a few minutes, about 1.4 GiB of free disk).
 Eitri sends nothing anywhere on its own ([what leaves your machine](docs/known-issues.md#what-leaves-your-machine)). The rest: [known issues](docs/known-issues.md).

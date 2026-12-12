@@ -72,12 +72,24 @@ fn counting_server(dir: &Path) -> (Server, Arc<AtomicUsize>) {
     (server, calls)
 }
 
+/// Bounds every read and write on `stream` by [`PATIENCE`]. A server that refuses before reading may have answered
+/// and closed already, and macOS then refuses any socket option (EINVAL); such a socket never blocks, as its answer
+/// and its end are both there to read and a write fails at once.
+fn be_patient(stream: &UnixStream) {
+    for set in [UnixStream::set_read_timeout, UnixStream::set_write_timeout] {
+        match set(stream, Some(PATIENCE)) {
+            Ok(()) => {}
+            Err(e) if cfg!(target_os = "macos") && e.kind() == io::ErrorKind::InvalidInput => {}
+            Err(e) => panic!("{e}"),
+        }
+    }
+}
+
 /// Sends `bytes` as they are and returns the one line the server answers (empty when it closed
 /// without one).
 fn raw_exchange(dir: &Path, bytes: &[u8]) -> String {
     let stream = UnixStream::connect(control::socket_path(dir, INSTANCE).unwrap()).unwrap();
-    stream.set_read_timeout(Some(PATIENCE)).unwrap();
-    stream.set_write_timeout(Some(PATIENCE)).unwrap();
+    be_patient(&stream);
     // A server that refuses before reading may close before the whole write lands; its line is
     // still there to read.
     let _ = (&stream).write_all(bytes);
@@ -192,7 +204,7 @@ fn a_peer_of_another_uid_is_refused_before_reading() {
     // Nothing is written: a server that read before checking would wait for a line here and answer
     // that it timed out; the refusal comes before any read.
     let stream = UnixStream::connect(control::socket_path(scratch.dir(), INSTANCE).unwrap()).unwrap();
-    stream.set_read_timeout(Some(PATIENCE)).unwrap();
+    be_patient(&stream);
     assert_eq!(read_reply(&stream), "refused: not your process");
 
     // A full request from such a peer never reaches the handler either.
@@ -278,12 +290,12 @@ fn a_peer_silent_for_a_second_is_dropped() {
     let (server, calls) = counting_server(scratch.dir());
 
     let silent = UnixStream::connect(control::socket_path(scratch.dir(), INSTANCE).unwrap()).unwrap();
-    silent.set_read_timeout(Some(PATIENCE)).unwrap();
+    be_patient(&silent);
     assert_eq!(read_reply(&silent), "refused: request timed out");
 
     // Half a line, then nothing: the same.
     let half = UnixStream::connect(control::socket_path(scratch.dir(), INSTANCE).unwrap()).unwrap();
-    half.set_read_timeout(Some(PATIENCE)).unwrap();
+    be_patient(&half);
     (&half).write_all(br#"{"v":1,"verb":"#).unwrap();
     assert_eq!(read_reply(&half), "refused: request timed out");
     assert_eq!(calls.load(Ordering::SeqCst), 0);

@@ -900,7 +900,7 @@ export function resolveKey(mode: PanelMode, event: KeyLike, ctx: KeyContext): Pa
     // `D` answers no card (card mode's Tab opens the reason field): claimed and refused, with or without a count.
     // Alt/Meta/Super/Hyper/AltGraph held is some other chord (`isPlainAnswerKey`), which falls through unclaimed.
     if (event.shiftKey && isPlainAnswerKey(event) && event.key === "D") return { kind: "card-key-gone", key: "D" };
-    // C1a: `A` (`:h A`), named ahead of the blanket refusal the same reason G/N/Y/D are -- most
+    // `A` (`:h A`), named ahead of the blanket refusal the same reason G/N/Y/D are -- most
     // layouts deliver it with Shift held. Refused on an ended session for the same reason `i`/`o`
     // are just below: INPUT there has no box to place a caret in.
     if (event.shiftKey && !event.ctrlKey && event.key === "A") {
@@ -1001,8 +1001,8 @@ export function resolveKey(mode: PanelMode, event: KeyLike, ctx: KeyContext): Pa
       // to type into and resolves nothing but `Escape` -- entering it would drop `r`, the one key
       // the ended/lost rows actually promise. `Composer` stops offering its focusable placeholder at
       // the same moment, so no on-screen text promises a key this table has stopped resolving.
-      // C1a: `o` is an exact alias of `i` -- not vim's "open a line below" (`:h o`), decided now
-      // because giving `o` a newline meaning later would change what it does today.
+      // `o` is an exact alias of `i` -- not vim's "open a line below" (`:h o`): giving `o` a newline
+      // meaning later would change what it does today.
       return ctx.sessionEnded ? null : { kind: "mode", to: "input", caret: "kept" };
     // The arrow keys are exactly `j`/`k` -- the same case, so the two
     // can never drift apart (a count, the walk through a tall row, the typing guard are all `move`'s).
@@ -1150,7 +1150,7 @@ export const BROWSE_KEYS: KeyHelp[] = [
   { keys: "y{motion}", what: "rows through j k { } G gg [[ ]]" },
   { keys: "gy", what: "the row's code block" },
   { keys: "v / V", what: "A caret to move with h j k l, w b e, 0 $, gg G; V selects lines at once" },
-  { keys: "i / o", what: "Start typing, caret where you left it (C1a: o is an exact alias of i)" },
+  { keys: "i / o", what: "Start typing, caret where you left it (o does the same as i)" },
   { keys: "A", what: "Start typing at the end of the draft" },
   { keys: "f", what: "HINT: jump anywhere in the window (links too; Enter opens one)" },
   { keys: "r", what: "Once this session has ended: resume it, or start a new one (its last row says which)" },

@@ -33,7 +33,8 @@
 //! on a session that offered plan mode a request waits until its call has been folded or the wait is over (one
 //! naming no call: the whole wait), unless the mode and the plan table answer it alike whatever the call is
 //! ([`waits_for_its_call`]); then the call's own mark decides ([`Phase::Planning`] for a call the CLI made in plan
-//! mode, [`Phase::Uncertain`] for one made during a move, answered by rule only where both tables agree). A call
+//! mode while it still plans, [`Phase::Uncertain`] for one made during a move or in a plan the CLI has since left,
+//! answered by rule only where both tables agree). A call
 //! that never came, and a request naming none, are judged in either mode: no other event on the message path says
 //! where the CLI stood, since the sidecar's requests overtake the events sent before them.
 
@@ -166,22 +167,21 @@ pub enum Phase {
 }
 
 /// How the host's gate judges a request for the call `call` (`None` when it names none), from the projection: plan
-/// mode where the call began in it or the CLI runs it now, either during a move or when the CLI plans now and the
-/// call was never seen, and outside plan mode otherwise -- except that a request that waits to be placed (`ordered`)
-/// and was judged with its call unseen is judged in either mode: a lagging message path may still hold the `plan`
-/// report. A copy of the product's `eitri_core::agent_backend::Sequence::phase` (with `Sequence::read`), kept by
-/// hand: this crate cannot depend on `eitri-core`. Change both together.
+/// mode where the call began in plan mode and the CLI still runs it, outside plan mode where neither holds, and either
+/// otherwise (a move, a call never seen while the CLI plans, a mark and the CLI's mode now that disagree) -- and a
+/// request that waits to be placed (`ordered`) and was judged with its call unseen is judged in either mode: a lagging
+/// message path may still hold the `plan` report. A copy of the product's
+/// `eitri_core::agent_backend::Sequence::phase` (with `Sequence::read`), kept by hand: this crate cannot depend on
+/// `eitri-core`. Change both together.
 pub fn judged_phase(projection: &crate::AgentSessionProjection, call: Option<&str>, ordered: bool) -> Phase {
-    use crate::CallPlanMark::{Moving, Planning};
+    use crate::CallPlanMark::Planning;
     let seen = call.is_some_and(|id| projection.call_seen(id));
     let mark = call.filter(|_| seen).and_then(|id| projection.call_mark(id));
     let now = projection.plan_mark_now();
     match (mark, now) {
-        (Some(Moving), _) | (_, Some(Moving)) => Phase::Uncertain,
-        (_, Some(Planning)) if !seen => Phase::Uncertain,
-        (Some(Planning), _) | (_, Some(Planning)) => Phase::Planning,
-        (None, None) if ordered && !seen => Phase::Uncertain,
-        (None, None) => Phase::Executing,
+        (Some(Planning), Some(Planning)) => Phase::Planning,
+        (None, None) if seen || !ordered => Phase::Executing,
+        _ => Phase::Uncertain,
     }
 }
 

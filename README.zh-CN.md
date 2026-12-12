@@ -1,5 +1,5 @@
 [English](README.md) | 简体中文
-<!-- translated-from: README.md sha256=83f9bc60de3f4c9bee6150097c66dab7cd7e8a7012504185776255dfd4982d2a -->
+<!-- translated-from: README.md sha256=f9d60bb23d2a95b847b487a95fab5d51b1000d5885a375d8cf3ecfb49864318d -->
 
 <div align="center">
 
@@ -51,7 +51,7 @@ Arch 上装 AUR 的 [`eitri-bin`](https://aur.archlinux.org/packages/eitri-bin)�
 
 ## 限制
 
-Eitri 0.4.0 是早期版本，还不稳定：0.x 期间 `init.lua` 的 API 和默认按键都可能改。
+Eitri 0.4.1 是早期版本，还不稳定：0.x 期间 `init.lua` 的 API 和默认按键都可能改。
 目前只支持 x86_64 Linux（macOS 版在做），内存占用比原生 Neovide 多。
 安装脚本会在你机器上构建 agent sidecar（几分钟，大约 1.4 GiB 空闲磁盘）。
 Eitri 自己不往任何地方发东西（[什么会离开你的机器](docs/known-issues.zh-CN.md#什么会离开你的机器)）。其余见[已知问题](docs/known-issues.zh-CN.md)。

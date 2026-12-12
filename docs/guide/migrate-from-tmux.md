@@ -87,7 +87,8 @@ list, "Skipped from tmux" gives each line that was not taken, with its file, its
 What comes across:
 
 - `set -g prefix C-a` (any Ctrl or Alt chord, or a function key) and a `send-prefix` binding.
-- `bind -r`: the key repeats without the prefix for half a second, as in tmux.
+- `bind -r`: the key repeats without the prefix for half a second, as in tmux. A zoom (`resize-pane -Z`) is the
+  exception: with or without `-r`, the key you press after it goes to the zoomed module.
 - `split-window -h` and `-v`. The key then waits for a module key, so `<prefix> |` (if that is your split) followed by
   `t` opens a terminal. With `-c "#{pane_current_path}"` the new shell starts in the directory of the terminal you
   split. A size such as `-l 30%` is not honoured: the new module takes half, and the binding is listed under "Imported

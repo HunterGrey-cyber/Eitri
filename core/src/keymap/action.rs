@@ -966,6 +966,12 @@ impl Action {
         }
     }
 
+    /// Whether a repeatable binding of this action opens tmux's repeat window. A zoom is a toggle: it opens none, so the
+    /// key after it reaches the module the zoom put on screen.
+    pub fn opens_repeat_window(&self) -> bool {
+        *self != Action::Zoom
+    }
+
     /// Whether this changes a text size, on one pane or on every module.
     pub fn is_text_size(&self) -> bool {
         matches!(self, Action::Text(_) | Action::TextAll(_))

@@ -55,6 +55,7 @@ mod tick_driver;
 pub(crate) static DEFAULT_CONTEXT_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 pub use editor_area::PresentationCounts;
+pub use mouse::{send_mouse_button, send_mouse_drag, send_mouse_scroll, POINTER_GRID};
 pub use nvim_rpc::{CallWatch, NvimMode};
 pub use subsurface::Presentation;
 

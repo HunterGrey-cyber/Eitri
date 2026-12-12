@@ -105,6 +105,9 @@ impl ConversationLiveness {
     }
 }
 
+/// What a terminal handoff of a tab that is not Claude's is refused with: the terminal runs `claude --resume`.
+pub const NOT_CLAUDE: &str = "only a Claude conversation can be continued in a terminal";
+
 /// Why a handoff cannot happen right now. Every variant is a real state a user can be in, and each
 /// one's `message()` is what they are shown instead of a control that looks broken.
 #[derive(Debug, PartialEq, Eq)]

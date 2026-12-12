@@ -40,7 +40,7 @@ use super::shadow::{
     review_dir_for, FilePrint, LeftOut, Limits, Shadow, SnapshotKind, SnapshotLabel, SnapshotOutcome, SnapshotRef,
     TurnMarks, READ_TIMEOUT,
 };
-use super::write::FsHooks;
+use super::write::{FsHooks, ProjectDir};
 
 /// A file patch longer than this many lines (context included) is refused, with its counts, rather
 /// than shown cut short.
@@ -233,6 +233,8 @@ pub struct OverviewFile {
     /// Left out of a snapshot for its size: nothing about its change is known.
     pub too_large: bool,
     pub nested: bool,
+    /// A path the turn's calls named that git ignores here, so neither snapshot holds it.
+    pub ignored: bool,
 }
 
 /// A review: the session's turns, the one shown, and the files that changed on disk.
@@ -2943,6 +2945,7 @@ impl OverviewJob {
                     binary: change.binary,
                     too_large: false,
                     nested: change.nested,
+                    ignored: false,
                 },
             );
         }
@@ -2970,9 +2973,19 @@ impl OverviewJob {
                     binary: false,
                     too_large: true,
                     nested: false,
+                    ignored: false,
                 },
             );
         }
+        // A named path with no row so far is in neither snapshot, or in both unchanged. Ignored by
+        // the shadow's rules, or inside a nested repository (which a snapshot holds as one entry),
+        // it was not compared at all: say so, never `+0 -0` as for an edit that changed nothing.
+        let unlisted: Vec<&PathBuf> = named
+            .paths
+            .iter()
+            .filter(|path| !rows.contains_key(*path) && !plan.too_large.contains(*path))
+            .collect();
+        let held_out = held_out_of_snapshots(&shadow, &from, &unlisted);
         for path in &named.paths {
             // A named file that is too large stays marked so, whether or not its prints say it
             // changed: its patch is refused, and the row must not offer one.
@@ -2983,12 +2996,84 @@ impl OverviewJob {
                 origin: Origin::AgentOnly,
                 binary: false,
                 too_large: plan.too_large.contains(path),
-                nested: false,
+                nested: held_out.nested.contains(path),
+                ignored: held_out.ignored.contains(path),
             });
         }
         overview.files = rows.into_values().collect();
         Ok(overview)
     }
+}
+
+/// Named paths that no snapshot compared: see [`held_out_of_snapshots`].
+#[derive(Default)]
+struct HeldOut {
+    ignored: BTreeSet<PathBuf>,
+    nested: BTreeSet<PathBuf>,
+}
+
+/// Of `paths` (relative, none with a row in the overview, none left out for size), the ones a
+/// snapshot cannot hold: those the shadow's rules ignore, else those under a directory that holds
+/// a `.git` (a nested repository or worktree, one entry in a snapshot). A path the base holds is
+/// compared like any other and is never listed here. Runs git in the shadow only, never in a
+/// nested repository, and reads the disk through [`ProjectDir`]. Best effort: this only
+/// labels a row that would otherwise read as no change, so a question that fails (a path
+/// through a link that no longer leads anywhere, a directory that cannot be read) is logged and
+/// leaves that path unflagged, and never fails the review.
+fn held_out_of_snapshots(shadow: &Shadow, base: &str, paths: &[&PathBuf]) -> HeldOut {
+    let mut held = HeldOut::default();
+    if paths.is_empty() {
+        return held;
+    }
+    let all: Vec<&Path> = paths.iter().map(|p| p.as_path()).collect();
+    let in_base = match shadow.present_in(base, &all) {
+        Ok(found) => found,
+        Err(e) => {
+            eprintln!("[turn-review] could not tell which named files the base holds: {e}");
+            return held;
+        }
+    };
+    let candidates: Vec<&Path> = all.into_iter().filter(|p| !in_base.contains(*p)).collect();
+    // One run for the lot; git refuses the whole batch for a path it cannot reach (beyond a
+    // symbolic link), so a failed batch is asked again path by path.
+    let deadline = Instant::now() + READ_TIMEOUT;
+    match shadow.ignored_now(&candidates, deadline) {
+        Ok(found) => held.ignored = found,
+        Err(_) => {
+            for path in &candidates {
+                match shadow.ignored_now(&[*path], deadline) {
+                    Ok(found) => held.ignored.extend(found),
+                    Err(e) => eprintln!(
+                        "[turn-review] could not tell whether {} is ignored: {e}",
+                        path.display()
+                    ),
+                }
+            }
+        }
+    }
+    let project = match ProjectDir::open(shadow.work_tree()) {
+        Ok(project) => project,
+        Err(e) => {
+            eprintln!("[turn-review] could not look for nested repositories: {e}");
+            return held;
+        }
+    };
+    for path in candidates {
+        if held.ignored.contains(path) {
+            continue;
+        }
+        match project.inside_nested_repository(path) {
+            Ok(true) => {
+                held.nested.insert(path.to_path_buf());
+            }
+            Ok(false) => {}
+            Err(e) => eprintln!(
+                "[turn-review] could not look for a nested repository above {}: {e}",
+                path.display()
+            ),
+        }
+    }
+    held
 }
 
 /// A single file compared with the newest turn's base. Run on a worker: opening the store runs git.

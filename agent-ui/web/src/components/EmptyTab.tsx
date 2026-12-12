@@ -1,3 +1,4 @@
+import { pickedKeyEvent } from "../app/pickedKeys";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import type { NavKeyDirection } from "../bridge";
@@ -983,7 +984,7 @@ export function EmptyTab(props: EmptyTabProps) {
           onPick={(key) => {
             const root = rootRef.current;
             root?.focus({ preventScroll: true });
-            root?.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+            root?.dispatchEvent(pickedKeyEvent(key));
           }}
         />
       )}

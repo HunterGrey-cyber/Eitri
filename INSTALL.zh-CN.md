@@ -1,12 +1,12 @@
 [English](INSTALL.md) | 简体中文
-<!-- translated-from: INSTALL.md sha256=4211106c5e922be75e9315e8f73db1b4c9fbbb67ba03367780f8549bc19e0a7b -->
+<!-- translated-from: INSTALL.md sha256=aeb3c65d766715bc9261a326f935acb641b073edc381b5f4ba7a531d0975f442 -->
 
 # 安装 Eitri
 
 先确认这几样：
 
 - **系统**：x86_64 Linux，GTK ≥ 4.14、WebKitGTK 6.0、glibc ≥ 2.39。Ubuntu 24.04、Debian 13、Fedora 40+、RHEL 10、Arch 都满足；Ubuntu 22.04 和 Debian 12 太旧。
-- **Neovim ≥ 0.11**。你的版本更旧也没关系，安装脚本可以给 Eitri 单独下一份私有副本，不动你自己的 nvim。
+- **Neovim ≥ 0.11**。你的版本更旧也没关系，安装脚本可以给 Eitri 单独下一份私有副本，不动你自己的 nvim。Neovim 0.13 目前还没有完全支持：文件自动重新载入等少数功能可能不正常，Eitri 用 0.13 启动时会在顶栏提示。请继续用 0.12，或者把 `EITRI_NVIM` 设成一份 0.12 的 nvim。
 - **Claude Code**（`claude` 命令），已经装好并设置好。
 
 <a id="quick-install"></a>

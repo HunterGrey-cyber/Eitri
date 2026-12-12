@@ -24,6 +24,10 @@ pub struct Divider {
     /// The drawn length of every child of the container on screen, by its index, as this arrangement drew them: what a
     /// drag that keeps the others' pixels solves the shares against.
     pub lengths: Vec<(usize, i32)>,
+    /// Each of those children's own pixel length (a fixed length, a settled pin) as this arrangement read it, in the
+    /// order of `lengths`. A drag's motions all measure from one arrangement until the next allocation, so a fixed
+    /// child's edge moves from these, not from what an earlier motion of the same drag already wrote.
+    pub held: Vec<Option<i32>>,
 }
 impl Divider {
     pub fn ratio_for(&self, first_px: i32) -> f32 {
@@ -34,6 +38,14 @@ impl Divider {
         let lo = self.min_first.min(hi);
         let px = first_px.clamp(lo, hi);
         (px as f32 / self.avail as f32).clamp(MIN_RATIO, MAX_RATIO)
+    }
+    /// Child `i`'s own pixel length as this arrangement read it (`held`), or `None` when it had none or was not drawn.
+    fn held_of(&self, i: usize) -> Option<i32> {
+        self.lengths
+            .iter()
+            .zip(&self.held)
+            .find(|((j, _), _)| *j == i)
+            .and_then(|(_, held)| *held)
     }
     pub(crate) fn clamp_first(&self, first_px: i32) -> i32 {
         let (band_lo, band_hi) = band(self.avail);
@@ -362,13 +374,16 @@ pub(crate) fn arrange_tree(root: &Con, rect: Rect, shown: &dyn Fn(&ModuleId) -> 
                     child_min(&c.children[v[j + 1]], axis, shown, frame, true).unwrap(),
                 ),
                 lengths: Vec::new(),
+                held: Vec::new(),
             });
             drawn.push((i, first_px));
             place(&c.children[i].node, first_rect, shown, frame, out);
             rect = second_rect;
         }
+        let held: Vec<Option<i32>> = drawn.iter().map(|&(i, _)| reserved(&c.children[i], axis)).collect();
         for d in out.dividers.iter_mut().filter(|d| d.con == c.id) {
             d.lengths.clone_from(&drawn);
+            d.held.clone_from(&held);
         }
     }
     let mut out = Arrangement::default();
@@ -466,7 +481,8 @@ fn resize_fixed(
 ) {
     let axis = d.axis;
     let range = fixed_range(axis);
-    let Some(length) = fixed_length(&c.children[fixed], axis) else {
+    // The lengths as the divider's arrangement drew them: the drag's delta is measured from there.
+    let Some(length) = fixed_length(&c.children[fixed], axis).map(|now| d.held_of(fixed).unwrap_or(now)) else {
         return;
     };
     let (neighbour_px, neighbour_min) = if neighbour == v[0] {
@@ -480,7 +496,10 @@ fn resize_fixed(
         // A neighbour without a length of its own stops the growth at its drawn minimum (its page's, or the floor).
         delta = delta.min((neighbour_px - neighbour_min).max(0));
     }
-    if let Some(other) = pixel_length(&c.children[neighbour], axis) {
+    // A neighbour whose pin settled since it was drawn measures from its drawn length, as the others do.
+    if let Some(other) =
+        pixel_length(&c.children[neighbour], axis).map(|_| d.held_of(neighbour).unwrap_or(neighbour_px))
+    {
         let floor = match fixed_length(&c.children[neighbour], axis) {
             Some(_) => *range.start(),
             None => neighbour_min.max(0),
@@ -624,7 +643,19 @@ pub(crate) fn move_divider_in(root: &mut Con, d: &Divider, first_px: i32, shown:
     let Some((c, v)) = step(root, d, shown) else {
         return false;
     };
+    // The divider's drawn lengths name the split's shown children by index as they were arranged. A child that left
+    // or joined the split since (a verb run while the drag's allocation was queued) leaves them naming other children
+    // or none, so the divider is refused as one no longer on screen.
+    if !d.lengths.iter().map(|&(i, _)| i).eq(visible(c, shown)) {
+        return false;
+    }
+    // A child given a fixed length since is refused the same way: the arrangement drew it by its share.
     let axis = d.axis;
+    if v.iter()
+        .any(|&i| fixed_length(&c.children[i], axis).is_some() && d.held_of(i).is_none())
+    {
+        return false;
+    }
     // Where the divider may go: off both sides' minimums, and still inside a step too small for them both (a narrow
     // window), where the first side's minimum gives way.
     let hi = (d.avail - d.min_second).max(0);
@@ -644,7 +675,7 @@ pub(crate) fn move_divider_in(root: &mut Con, d: &Divider, first_px: i32, shown:
         let hi = (d.avail - min_second).max(0);
         let px = first_px.clamp((*range.start()).min(hi), hi);
         resize_fixed(c, &v, d, shown, v[0], v[1], px - d.first_px);
-    } else if let Some(px) = fixed_length(&c.children[v[1]], axis) {
+    } else if let Some(px) = fixed_length(&c.children[v[1]], axis).map(|now| d.held_of(v[1]).unwrap_or(now)) {
         // Its left (or upper) edge: the child before it alone gives or takes what the drag moves, down to that child's
         // minimum one way and to the fixed child's smallest length the other (`min_second` counts the fixed child's
         // present length, so it does not bound this edge).
@@ -923,6 +954,62 @@ mod tests {
         let mut c = flat(&[0.5, 0.5]);
         let d = at(&c, &|_| true, Size { w: 50, h: 80 }).1.remove(0);
         assert!(move_divider_in(&mut c, &d, 30, &|_| true));
+    }
+
+    /// A divider arranged before a child left its split (a verb that ran while the drag's allocation was queued) is
+    /// refused rather than solved against children that are not there. Fails if its drawn lengths are used as they
+    /// were: the third child's index is out of range, and the window's thread panics.
+    #[test]
+    fn a_divider_drawn_before_a_child_left_its_split_is_refused() {
+        let size = Size { w: 1200, h: 700 };
+        let mut c = flat(&[0.05, 0.475, 0.475]);
+        c.children[0].fixed_w_px = Some(62);
+        let d = divider(&c, size, 0);
+        assert_eq!(d.lengths.len(), 3);
+        c.children.pop();
+        c.children[1].share = 0.95;
+        assert_eq!(c.check(true), Ok(()));
+        assert!(
+            !move_divider_in(&mut c, &d, 162, &|_| true),
+            "a stale divider moves nothing"
+        );
+        assert_eq!(c.children[0].fixed_w_px, Some(62));
+        let d = divider(&c, size, 0);
+        assert!(move_divider_in(&mut c, &d, 162, &|_| true), "one drawn now moves");
+    }
+
+    /// A drag's motions all measure from the arrangement drawn before the first of them until the allocation runs:
+    /// two motions on one divider leave a fixed child's edge where the second put it, not the second's delta added
+    /// to what the first wrote. Beside a share, beside another fixed child, and the fixed child's leading edge.
+    #[test]
+    fn two_motions_before_the_allocation_leave_a_fixed_edge_at_the_pointer() {
+        let size = Size { w: 1200, h: 700 };
+        let mut c = flat(&[0.05, 0.475, 0.475]);
+        c.children[0].fixed_w_px = Some(62);
+        let d = divider(&c, size, 0);
+        assert!(move_divider_in(&mut c, &d, 82, &|_| true));
+        assert!(move_divider_in(&mut c, &d, 92, &|_| true));
+        assert_eq!(lengths(&c, size)[0], 92);
+        assert_eq!(c.check(true), Ok(()));
+
+        let mut c = flat(&[0.05, 0.2, 0.75]);
+        c.children[0].fixed_w_px = Some(62);
+        c.children[1].fixed_w_px = Some(200);
+        let d = divider(&c, size, 0);
+        assert!(move_divider_in(&mut c, &d, 82, &|_| true));
+        assert!(move_divider_in(&mut c, &d, 92, &|_| true));
+        assert_eq!(
+            (c.children[0].fixed_w_px, c.children[1].fixed_w_px),
+            (Some(92), Some(170))
+        );
+
+        let mut c = flat(&[0.475, 0.05, 0.475]);
+        c.children[1].fixed_w_px = Some(62);
+        let d = divider(&c, size, 0);
+        assert!(move_divider_in(&mut c, &d, 468, &|_| true));
+        assert!(move_divider_in(&mut c, &d, 458, &|_| true));
+        assert_eq!(lengths(&c, size), [458, 172, 568]);
+        assert_eq!(c.check(true), Ok(()));
     }
 
     /// A fixed pane in the middle: dragging either of its edges changes its length and the neighbour across that edge

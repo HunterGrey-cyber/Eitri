@@ -356,12 +356,29 @@ mod tests {
         client.write_all(br#"{"v":1,"file":"/partial"#).unwrap();
         assert!(reader.poll().is_none());
         drop(client);
-        assert!(reader.poll().is_none());
-        assert!(reader.pending.is_empty());
+        // The end of a dropped client is not always there at once: a process another test forks in the same moment
+        // holds a copy of every descriptor until it execs. So poll until the reader has let the connection go; no
+        // poll on the way may deliver the partial line.
+        let hang_guard = Instant::now() + Duration::from_secs(60);
+        while !reader.pending.is_empty() {
+            assert!(reader.poll().is_none(), "a closed partial message was delivered");
+            assert!(Instant::now() < hang_guard, "the closed connection was never let go");
+            std::thread::sleep(Duration::from_millis(1));
+        }
         let mut client = UnixStream::connect(feed.socket_path()).unwrap();
         client.write_all(br#"{"v":1,"file":"/eof.rs"}"#).unwrap();
         drop(client);
-        assert_eq!(reader.poll().unwrap().file, "/eof.rs");
+        let delivered = loop {
+            if let Some(context) = reader.poll() {
+                break context;
+            }
+            assert!(
+                Instant::now() < hang_guard,
+                "the line ended by end of file was never delivered"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        assert_eq!(delivered.file, "/eof.rs");
     }
 
     #[test]

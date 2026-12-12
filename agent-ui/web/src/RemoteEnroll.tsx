@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import type { RemoteGrant } from "./bridge";
 import { afterPaint } from "./afterPaint";
+import { isEditableElement } from "./app/elements";
+import { isPickedKey } from "./app/pickedKeys";
 import { isPlainAnswerKey } from "./keymap";
 import type { KeyLike } from "./keymap";
 import { bypassYesCounts } from "./modeKey";
@@ -88,11 +90,18 @@ export function RemoteEnroll({
     if (!shown || covered) return;
     function onKey(event: KeyboardEvent) {
       if (isModifierKey(event.key)) return;
+      // A which-key entry picked with the mouse is a click, not an answer to this question.
+      if (isPickedKey(event)) return;
       const at = nowRef.current();
       const before = lastKeyAt.current;
       lastKeyAt.current = at;
       // A key an input method is composing belongs to it, whatever its name.
       if (event.isComposing || event.keyCode === 229) return;
+      // A key typed into a text field (the composer, a card's reason box) is the field's: it answers nothing, but it
+      // was recorded above, so a y right after it still meets the typing pause.
+      if (isEditableElement(event.target)) return;
+      // So is a key for a question dock: its letters start a typed answer there, even with a button holding the focus.
+      if (event.target instanceof Element && event.target.closest(".question-dock") !== null) return;
       const q = desk.snapshot().questions[0];
       const take = () => {
         event.preventDefault();

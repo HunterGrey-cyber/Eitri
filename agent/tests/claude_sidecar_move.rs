@@ -500,6 +500,16 @@ fn recv_with_fds(socket: RawFd) -> (Vec<u8>, [OwnedFd; 3]) {
     (body, fds)
 }
 
+/// A child that is killed and reaped when this goes out of scope, a panicking test included.
+struct EndsOnDrop(std::process::Child);
+
+impl Drop for EndsOnDrop {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 fn read_byte(stream: &mut UnixStream) -> u8 {
     let mut byte = [0u8];
     stream.read_exact(&mut byte).expect("the other side answers");
@@ -529,10 +539,11 @@ fn spawner_helper() {
     assert_eq!(read_byte(&mut link), b'C', "the taking side committed");
     provider.forget_for_move();
     link.write_all(b"F").unwrap();
-    // Stays until its terminal goes away or a signal ends it.
-    loop {
-        std::thread::sleep(Duration::from_secs(1));
-    }
+    // Stays until its terminal goes away or a signal ends it. Should neither come, the test's end of the link
+    // closing (the test finished, failed or was killed) ends it too, so a failed run leaves no process behind.
+    let mut rest = Vec::new();
+    let _ = link.read_to_end(&mut rest);
+    std::process::exit(0);
 }
 
 #[test]
@@ -546,20 +557,27 @@ fn a_moved_sidecar_survives_the_spawners_terminal_hangup_and_sigint() {
         exe.display()
     );
     // The spawning window stands in for one a person started from a terminal, which a Ctrl+C or a hangup ends. A suite
-    // started in the background inherits both ignored (`nohup`, a script's `&`), and an ignored disposition survives
-    // exec: the window would outlive the test's signals, and the sidecar it spawns would survive them only by
-    // inheritance. So the terminal starts with both at their defaults.
+    // started in the background can inherit both ignored (`nohup`, a script's `&`) or blocked (a launcher's signal
+    // mask), and both survive exec: the window would outlive the test's signals, and the sidecar it spawns would
+    // survive them only by inheritance. So the terminal starts with both at their defaults and unblocked.
     let mut terminal = Command::new("script");
-    // SAFETY: runs in the forked child before exec and calls only `signal`, which is async-signal-safe.
+    // SAFETY: runs in the forked child before exec and calls only `signal`, `sigemptyset`, `sigaddset` and
+    // `sigprocmask`, which are async-signal-safe; the set lives on the child's own stack.
     unsafe {
         terminal.pre_exec(|| {
+            let mut unblock: libc::sigset_t = std::mem::zeroed();
+            libc::sigemptyset(&mut unblock);
             for signal in [libc::SIGHUP, libc::SIGINT] {
                 libc::signal(signal, libc::SIG_DFL);
+                libc::sigaddset(&mut unblock, signal);
+            }
+            if libc::sigprocmask(libc::SIG_UNBLOCK, &unblock, std::ptr::null_mut()) != 0 {
+                return Err(std::io::Error::last_os_error());
             }
             Ok(())
         });
     }
-    let mut terminal = terminal
+    let terminal = terminal
         .args(["--quiet", "--command", &command, "/dev/null"])
         .env(HELPER_SOCKET, &socket)
         .stdin(Stdio::piped())
@@ -567,6 +585,8 @@ fn a_moved_sidecar_survives_the_spawners_terminal_hangup_and_sigint() {
         .stderr(Stdio::null())
         .spawn()
         .expect("script runs");
+    // A failed assertion below still ends the terminal, and with it the spawning process.
+    let mut terminal = EndsOnDrop(terminal);
 
     listener.set_nonblocking(true).unwrap();
     let started = Instant::now();
@@ -604,8 +624,8 @@ fn a_moved_sidecar_survives_the_spawners_terminal_hangup_and_sigint() {
     // A Ctrl+C in the spawner's terminal, then the terminal itself going away.
     // SAFETY: `kill` reads no memory of ours.
     assert_eq!(unsafe { libc::kill(-(spawner_group as libc::pid_t), libc::SIGINT) }, 0);
-    terminal.kill().unwrap();
-    terminal.wait().unwrap();
+    terminal.0.kill().unwrap();
+    terminal.0.wait().unwrap();
     assert!(spawner.wait_exited(HANG), "the spawning process ended");
     assert!(
         !sidecar.wait_exited(Duration::from_secs(1)),

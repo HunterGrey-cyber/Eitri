@@ -88,6 +88,11 @@ fi
     archive(tmp_path / 'source.tgz', {'package.json': '{}', 'apps/claude-sidecar/package.json': '{}'})
     prelude = installer() + '''
 NV_NODE_ARCH=x64
+# What the installer's settle step would have set; the fixture never starts main().
+NV_HOME=$HOME
+NV_CACHE_NV=$HOME/cache
+NV_GRPC_BASE=$NV_GRPC_DIST_BASE
+NV_RELEASE_BASE=http://127.0.0.1:1
 curl_get() { cp "$HOME/compiler.tgz" "$2"; CG_OK=1; }
 sidecar_sdk_notice() { :; }
 accept_sidecar_artifact() { AA_VERSION_LINE=fixture; }

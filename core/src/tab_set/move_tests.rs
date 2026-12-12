@@ -36,8 +36,10 @@ fn scratch(label: &str) -> PathBuf {
     dir
 }
 
+/// Waits for `done`, failing only on a hang: what it waits for is often a snapshot, which in this crate's tests may
+/// take as long as the snapshot limit allows on a loaded machine.
 fn until(what: &str, mut done: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(120);
     while !done() {
         assert!(Instant::now() < deadline, "timed out waiting for {what}");
         std::thread::sleep(Duration::from_millis(5));
@@ -1706,6 +1708,30 @@ fn a_frozen_tab_starts_no_turn_and_no_session() {
         Err(MOVING.to_string())
     );
     assert!(matches!(set.get(empty).unwrap().backend, TabBackend::NotStarted));
+    shut_down(&mut set);
+}
+
+/// The queue of a frozen tab is already in the move's record, which the destination sends: taking a message back
+/// from it now, at the desk or from the phone, would leave it to be sent all the same. Nothing is taken.
+#[test]
+fn a_frozen_tab_gives_back_nothing_from_its_queue() {
+    let (dir, mut set, tab, provider) = opened_tab("move-frozen-take-back");
+    provider.queue(started("t1"));
+    pump_until(&mut set, &dir, "the turn", |s| s.get(tab).unwrap().turn_running());
+    set.queue_message(tab, "held", "held".into(), 1, true, agent::PromptOrigin::Typed)
+        .unwrap();
+    set.queue_remote(tab, "from the phone", phone(), 2).unwrap();
+    let _frozen = freeze_settled(&mut set, tab).expect("an idle tab freezes");
+    assert!(set.take_back_queue(tab).is_empty(), "the desk takes nothing back");
+    assert!(
+        set.take_back_remote(tab, "d1").is_empty(),
+        "the phone takes nothing back"
+    );
+    assert_eq!(
+        set.get(tab).unwrap().session.queue.len(),
+        2,
+        "both still go with the move"
+    );
     shut_down(&mut set);
 }
 

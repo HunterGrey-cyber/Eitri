@@ -85,6 +85,10 @@ harness = false
 name = "multi_nvim"
 harness = false
 
+[[test]]
+name = "pointer_grid"
+harness = false
+
 # The window's nvim floor against real nvims below and above Neovide's own 0.12; like `multi_nvim`.
 [[test]]
 name = "nvim_floor"

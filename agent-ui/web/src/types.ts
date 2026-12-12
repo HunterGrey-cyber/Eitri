@@ -1204,6 +1204,8 @@ export type ReviewFile = {
   binary: boolean;
   tooLarge: boolean;
   nested: boolean;
+  /** A path the turn's calls named that git ignores here: neither snapshot holds it, so nothing was compared. */
+  ignored: boolean;
 };
 export type ReviewEnvelope = {
   requestId: string;

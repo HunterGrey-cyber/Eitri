@@ -146,7 +146,7 @@ describe("BROWSE_KEYS <-> resolveKey, for c", () => {
 const TURN6: ReviewTurn = { n: 6, turnId: "t6", startedAt: Date.UTC(2026, 0, 1, 10, 0, 0), endedAt: Date.UTC(2026, 0, 1, 10, 1, 0), state: "ok", late: false, overlappedNext: false, overlappedTab: false, reason: null };
 const TURN7: ReviewTurn = { ...TURN6, n: 7, turnId: "t7", startedAt: Date.UTC(2026, 0, 1, 11, 0, 0), endedAt: Date.UTC(2026, 0, 1, 11, 2, 0) };
 
-const file = (path: string, over: Partial<ReviewFile> = {}): ReviewFile => ({ path, added: 1, removed: 0, origin: "agent", binary: false, tooLarge: false, nested: false, ...over });
+const file = (path: string, over: Partial<ReviewFile> = {}): ReviewFile => ({ path, added: 1, removed: 0, origin: "agent", binary: false, tooLarge: false, nested: false, ignored: false, ...over });
 
 function envelope(over: Partial<ReviewEnvelope> = {}): ReviewEnvelope {
   return {
@@ -306,8 +306,8 @@ describe("Enter", () => {
     expect(again.effect).toMatchObject({ kind: "request-diff", path: "a.rs" });
   });
 
-  it("does nothing on a binary file, one too large to snapshot and a nested repository", () => {
-    for (const flags of [{ binary: true }, { tooLarge: true }, { nested: true }]) {
+  it("does nothing on a binary file, one too large to snapshot, a nested repository and an ignored path", () => {
+    for (const flags of [{ binary: true }, { tooLarge: true }, { nested: true }, { ignored: true }]) {
       const state = loaded({ files: [file("x", flags)] });
       const next = press(state, { kind: "toggle" });
       expect(next.effect, JSON.stringify(flags)).toBeNull();
@@ -454,6 +454,7 @@ describe("what the header says", () => {
     expect(fileFlags(file("x", { binary: true }))).toEqual(["binary"]);
     expect(fileFlags(file("x", { tooLarge: true }))).toEqual(["too large to snapshot"]);
     expect(fileFlags(file("x", { nested: true }))).toEqual(["nested repository, not reviewed"]);
+    expect(fileFlags(file("x", { ignored: true }))).toEqual(["ignored by git, not reviewed"]);
     expect(fileFlags(file("x"))).toEqual([]);
   });
 });

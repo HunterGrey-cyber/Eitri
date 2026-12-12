@@ -286,6 +286,24 @@ describe("the transcript page", () => {
     expect(t.container.textContent).toContain("line 29");
   });
 
+  it("tap_toggles_a_settled_plan_row_open_and_shut", () => {
+    const plan = {
+      seq: 13, interactionId: "p1", toolUseId: "toolu_exit", turnId: null, plan: "# Ship it\n\n1. Change the parser",
+      planSha256: "0".repeat(64), allowedPrompts: [], unsupportedReason: null,
+      state: { kind: "settled", outcome: "approved", modeAfter: "auto", feedback: null, reason: null },
+    };
+    const t = setup(snapshot({ plans: [plan] }));
+    const row = () => t.container.querySelector<HTMLElement>(".row-plan")!;
+    expect(row().textContent).toContain("Plan: Ship it");
+    expect(row().textContent).not.toContain("Change the parser");
+    expect(row().querySelector(".fold-marker")?.getAttribute("aria-label")).toBe("collapsed");
+    fireEvent.click(row());
+    expect(row().textContent).toContain("Change the parser");
+    expect(row().querySelector(".fold-marker")?.getAttribute("aria-label")).toBe("expanded");
+    fireEvent.click(row());
+    expect(row().textContent).not.toContain("Change the parser");
+  });
+
   it("older_turns_keep_the_place_by_the_page_alone", () => {
     // The list moves itself down by what was prepended; the engine's own scroll anchoring would move it again.
     const pageCss = readFileSync(join(__dirname, "transcript.css"), "utf8");

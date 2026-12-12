@@ -576,6 +576,8 @@ impl HintCoordinator {
             self.agent.hint_show(session_id, &plan.panel);
         }
         let mut labels = Vec::new();
+        // The top bar's items move when the key that started the HINT ends the prefix, after these positions are read.
+        let mut top_labels = Vec::new();
         for (slot, label) in order
             .before
             .iter()
@@ -600,8 +602,12 @@ impl HintCoordinator {
             gtk_label.set_margin_top(point.y().max(0.0).round() as i32);
             gtk_label.set_markup(&label_markup(label, "").0);
             self.overlay.add_overlay(&gtk_label);
+            if matches!(slot, Slot::Top(_)) {
+                top_labels.push((gtk_label.clone(), widget.clone()));
+            }
             labels.push((gtk_label, label.clone()));
         }
+        crate::hint_place::place_again_once_laid_out(&self.overlay, top_labels);
         if let Some(active) = self.active.borrow_mut().as_mut() {
             if active.session_id == session_id {
                 active.labels = labels;

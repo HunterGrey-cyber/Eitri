@@ -54,9 +54,16 @@ export function parseNotation(text: string): KeySeq | null {
   return result.length > 0 ? result : null;
 }
 
+/** The stroke a key event is. Without Ctrl, the character a key produced names it, whatever layout made it: a German
+ *  `/` (Shift+7), an `=` (Shift+0) or a French digit (Shift+&) is the key `/`, `=` or `1`, with Shift part of the
+ *  stroke only where the character itself is a capital or one a US layout types with Shift, which is how
+ *  `parseNotation` reads a plain `?` or `G`. Shift stays a real modifier on named keys (`Tab`, arrows) and Space, and
+ *  with Ctrl, where it marks the chord the input method owns. */
 export function strokeOf(ev: KeyboardEvent): KeyStroke {
   const key = ev.ctrlKey && /^[A-Z]$/i.test(ev.key) ? ev.key.toLowerCase() : ev.key;
-  return { key, ctrl: ev.ctrlKey, shift: ev.ctrlKey ? ev.shiftKey : shifted(key) || ev.shiftKey };
+  if (ev.ctrlKey) return { key, ctrl: true, shift: ev.shiftKey };
+  const character = key !== " " && [...key].length === 1;
+  return { key, ctrl: false, shift: character ? shifted(key) : ev.shiftKey };
 }
 
 export function notationOf(stroke: KeyStroke): string {

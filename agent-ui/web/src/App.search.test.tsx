@@ -273,3 +273,28 @@ describe("directional transcript search", () => {
     restore();
   });
 });
+
+describe("the command line and the focus report", () => {
+  const line = (container: HTMLElement) => container.querySelector<HTMLInputElement>('[aria-label="Command line"]');
+
+  /** `prefix :` from another module opens the line and the keys' arrival is reported after it, in either order. */
+  it("the keys arriving do not close a line that was opened, but the keys leaving do", () => {
+    const { container } = setup();
+    dispatch({ kind: "open_command_line" });
+    expect(line(container)).not.toBeNull();
+    dispatch({ kind: "pane_focus", focused: true });
+    expect(line(container)).not.toBeNull();
+    dispatch({ kind: "pane_focus", focused: false });
+    expect(line(container)).toBeNull();
+  });
+
+  it("opening the line ends an unfinished tab rename, so the keys arriving give the line the keys", () => {
+    const { container } = setup();
+    dispatch({ kind: "begin_rename", tab: 1, current: null });
+    expect(container.querySelector(".tab-rename")).not.toBeNull();
+    dispatch({ kind: "open_command_line" });
+    dispatch({ kind: "pane_focus", focused: true });
+    expect(container.querySelector(".tab-rename")).toBeNull();
+    expect(document.activeElement).toBe(line(container));
+  });
+});

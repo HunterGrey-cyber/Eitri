@@ -10,6 +10,9 @@
 //! terminal's session thread. One small procfs read per terminal, made only when a close or a kill
 //! asks, never on a timer, so it is cheap enough for the GTK thread.
 //!
+//! The close question fails toward asking: only a shell that has exited (its stat is gone) has no job to
+//! lose; any other read error, or a stat that does not parse, reads busy.
+//!
 //! A local restart in a new directory instead scans the whole session on a worker: ending the shell
 //! can end its background jobs too. An error leaves that terminal busy. A server terminal reads cached
 //! job and directory facts, with no local filesystem read; an unknown fact leaves it busy too, and a restart always
@@ -203,13 +206,19 @@ fn stat_groups(stat: &str) -> Option<(i64, i64)> {
     Some((pgrp, tpgid))
 }
 
-/// Whether the shell `shell_pid` has handed its terminal to a job. A shell whose stat cannot be read
-/// (it has just exited) or does not parse has no job to lose.
+/// Whether the shell `shell_pid` has handed its terminal to a job. Only a shell that has exited
+/// (`/proc/<pid>/stat` is gone: `ENOENT`, or `ESRCH` when it goes during the read) has no job to lose.
+/// Any other read error, and a stat that does not parse, fail toward busy: the close asks rather than
+/// skipping a question over a job it could not rule out.
 pub(crate) fn has_foreground_job(shell_pid: u32) -> bool {
-    std::fs::read(format!("/proc/{shell_pid}/stat"))
-        .ok()
-        .and_then(|bytes| foreground_job_from_stat(&String::from_utf8_lossy(&bytes)))
-        .unwrap_or(false)
+    has_foreground_job_with(shell_pid, |pid| std::fs::read(format!("/proc/{pid}/stat")))
+}
+
+fn has_foreground_job_with(shell_pid: u32, read: impl FnOnce(u32) -> io::Result<Vec<u8>>) -> bool {
+    match read(shell_pid) {
+        Ok(bytes) => foreground_job_from_stat(&String::from_utf8_lossy(&bytes)).unwrap_or(true),
+        Err(error) => !matches!(error.raw_os_error(), Some(libc::ENOENT | libc::ESRCH)),
+    }
 }
 
 #[cfg(test)]
@@ -312,6 +321,33 @@ mod tests {
             None,
             "tpgid is not a number"
         );
+    }
+
+    #[test]
+    fn a_stat_that_cannot_be_read_for_another_reason_reads_busy() {
+        let read = |errno: i32| move |_pid: u32| Err::<Vec<u8>, _>(io::Error::from_raw_os_error(errno));
+        for errno in [libc::ENOENT, libc::ESRCH] {
+            assert!(
+                !has_foreground_job_with(42, read(errno)),
+                "the shell has exited: no job to lose"
+            );
+        }
+        for errno in [libc::EACCES, libc::EIO, libc::EMFILE, libc::ENOMEM] {
+            assert!(
+                has_foreground_job_with(42, read(errno)),
+                "errno {errno}: a job that cannot be ruled out gets the close question"
+            );
+        }
+        assert!(
+            has_foreground_job_with(42, |_| Ok(b"not a stat line".to_vec())),
+            "a stat that does not parse cannot rule a job out either"
+        );
+        assert!(!has_foreground_job_with(42, |_| Ok(
+            b"42 (sh) S 1 42 42 34817 42 0".to_vec()
+        )));
+        assert!(has_foreground_job_with(42, |_| Ok(
+            b"42 (sh) S 1 42 42 34817 43 0".to_vec()
+        )));
     }
 
     #[test]

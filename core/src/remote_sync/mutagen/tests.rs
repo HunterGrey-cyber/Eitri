@@ -1023,16 +1023,19 @@ fn a_create_waits_for_a_daemon_that_is_slow_to_listen() {
 
 #[test]
 fn waiting_for_a_daemon_that_never_listens_ends_at_the_deadline() {
-    let fake = Fake::new(vec![json!({"match":["daemon","start"],"no_listener":true})]).needing_daemon();
+    // The cap must leave the fake (a Python script) time to start and log its `daemon start` on a loaded machine,
+    // and the gap before `daemon start` is issued again is longer than the cap, so one start is all there can be.
+    let cap = Duration::from_secs(2);
+    let fake = Fake::new(vec![json!({"match":["daemon","start"],"no_listener":true})])
+        .needing_daemon()
+        .waiting_for_the_daemon(Duration::from_secs(600), None);
     let mut engine = fake.engine().unwrap();
-    let cap = Duration::from_millis(300);
-    engine.test_cap = Some(cap);
+    engine.test_cap = Some(("list", cap));
     let started = Instant::now();
     let error = SyncEngine::start(&engine).unwrap_err();
     assert_eq!(error.to_string(), "Mutagen command timed out");
     assert!(started.elapsed() >= cap);
-    // The command is not run against a daemon that is not there, and (the cap being under the 3 s a test waits
-    // before issuing `daemon start` again) the daemon is started once.
+    // The command is not run against a daemon that is not there, and the daemon is started once.
     let log = fake.log();
     assert_eq!(count_starts(&log), 1);
     assert_eq!(log.iter().filter(|entry| is_listing(entry)).count(), 1);
@@ -1044,9 +1047,10 @@ fn a_daemon_that_never_listens_is_given_up_on_before_the_deadline_with_its_reaso
     let fake = Fake::new(vec![
         json!({"match":["daemon","start"],"once":true,"no_listener":true}),
         json!({"match":["daemon","start"],"exit":1,"stderr":"fork failed\n"}),
-    ])
-    .needing_daemon()
-    .waiting_for_the_daemon(Duration::from_millis(50), Some(Duration::from_millis(400)));
+    ]);
+    // The wait is long enough for the fake, a Python script, to start several times on a loaded machine.
+    let (gap, cap) = (Duration::from_millis(100), Duration::from_secs(3));
+    let fake = fake.needing_daemon().waiting_for_the_daemon(gap, Some(cap));
     let engine = fake.engine().unwrap();
     let error = SyncEngine::start(&engine).unwrap_err().to_string();
     assert!(
@@ -1055,8 +1059,9 @@ fn a_daemon_that_never_listens_is_given_up_on_before_the_deadline_with_its_reaso
     );
     let log = fake.log();
     let starts = count_starts(&log);
-    // Started again while it waited (a failed start does not end the wait), but not without bound.
-    assert!((3..=20).contains(&starts), "{starts} starts");
+    // Started again while it waited (a failed start does not end the wait), but not without bound: at most once a gap.
+    let at_most = 1 + (cap.as_millis() / gap.as_millis()) as usize;
+    assert!((3..=at_most).contains(&starts), "{starts} starts");
     assert_eq!(log.iter().filter(|entry| is_listing(entry)).count(), 1);
 }
 
@@ -1091,23 +1096,32 @@ fn the_readiness_wait_takes_a_stale_socket_file_for_a_daemon_not_listening_yet()
     // A socket file nobody listens on refuses connections instead of being absent.
     drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
     assert!(socket.exists());
-    let done = std::sync::atomic::AtomicBool::new(false);
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let done = AtomicBool::new(false);
+    // Set before the stale file is replaced, so a connection can succeed only once it is set: a wait that returned
+    // while it was still clear took the stale file for a daemon.
+    let replacing = AtomicBool::new(false);
     thread::scope(|scope| {
         scope.spawn(|| {
+            // Time for the wait to meet the stale file first; how long it is decides nothing below.
             thread::sleep(Duration::from_millis(100));
+            replacing.store(true, Ordering::SeqCst);
             fs::remove_file(&socket).unwrap();
             let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
-            while !done.load(std::sync::atomic::Ordering::SeqCst) {
+            while !done.load(Ordering::SeqCst) {
                 thread::sleep(Duration::from_millis(5));
             }
         });
-        let started = Instant::now();
         let waited = engine
             .daemon
             .wait_ready(&engine.daemon, deadline_after(Duration::from_secs(60)));
-        done.store(true, std::sync::atomic::Ordering::SeqCst);
+        let returned_after_the_replacement = replacing.load(Ordering::SeqCst);
+        done.store(true, Ordering::SeqCst);
         waited.unwrap();
-        assert!(started.elapsed() >= Duration::from_millis(100));
+        assert!(
+            returned_after_the_replacement,
+            "the wait took a socket file nobody listens on for a daemon"
+        );
     });
 }
 
@@ -1172,31 +1186,42 @@ fn daemon_recovery_releases_the_flock_before_the_retried_command() {
 fn command_caps_use_the_kill_and_reap_path() {
     assert_eq!(CREATE_CAP, Duration::from_secs(120));
     assert_eq!(COMMAND_CAP, Duration::from_secs(30));
-    for verb in ["create", "resume", "pause", "terminate", "list"] {
-        let mut replies = vec![json!({"match":["sync",verb],"sleep":60})];
-        if verb == "create" {
-            replies.insert(0, json!({"match":["sync","list"],"stdout":"[]"}));
+    // Only the command under test gets the short cap, so a listing that comes first (`create` lists before it
+    // creates) is not what times out; and the cap is long enough for the fake, a Python script, to start and log the
+    // command on a loaded machine before it is killed. The verbs run side by side, each with a fake of its own, so
+    // the test takes one cap.
+    let cap = Duration::from_secs(5);
+    thread::scope(|scope| {
+        for verb in ["create", "resume", "pause", "terminate", "list"] {
+            scope.spawn(move || command_cap_kills_and_reaps(verb, cap));
         }
-        let fake = Fake::new(replies);
-        let mut engine = fake.engine().unwrap();
-        engine.test_cap = Some(Duration::from_millis(150));
-        let error = match verb {
-            "create" => engine.create(&tree()).unwrap_err(),
-            "resume" => engine.resume(&tree().name).unwrap_err(),
-            "pause" => engine.pause(&tree().name).unwrap_err(),
-            "terminate" => engine.terminate(&tree().name).unwrap_err(),
-            "list" => engine.status(&tree().labels).unwrap_err(),
-            _ => unreachable!(),
-        };
-        assert!(error.to_string().contains("timed out"), "{verb}: {error}");
-        let log = fake.log();
-        let last = log.last().unwrap();
-        assert_eq!(last["argv"][1], verb, "timeout must reach the requested command");
-        let pid = last["pid"].as_i64().unwrap() as libc::pid_t;
-        // SAFETY: signal zero probes existence without sending a signal.
-        assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
-        assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(libc::ESRCH));
+    });
+}
+
+fn command_cap_kills_and_reaps(verb: &'static str, cap: Duration) {
+    let mut replies = vec![json!({"match":["sync",verb],"sleep":60})];
+    if verb == "create" {
+        replies.insert(0, json!({"match":["sync","list"],"stdout":"[]"}));
     }
+    let fake = Fake::new(replies);
+    let mut engine = fake.engine().unwrap();
+    engine.test_cap = Some((verb, cap));
+    let error = match verb {
+        "create" => engine.create(&tree()).unwrap_err(),
+        "resume" => engine.resume(&tree().name).unwrap_err(),
+        "pause" => engine.pause(&tree().name).unwrap_err(),
+        "terminate" => engine.terminate(&tree().name).unwrap_err(),
+        "list" => engine.status(&tree().labels).unwrap_err(),
+        _ => unreachable!(),
+    };
+    assert!(error.to_string().contains("timed out"), "{verb}: {error}");
+    let log = fake.log();
+    let last = log.last().unwrap();
+    assert_eq!(last["argv"][1], verb, "timeout must reach the requested command");
+    let pid = last["pid"].as_i64().unwrap() as libc::pid_t;
+    // SAFETY: signal zero probes existence without sending a signal.
+    assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
+    assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(libc::ESRCH));
 }
 
 fn wait_for_argv(fake: &Fake, verb: &str) {
@@ -1292,12 +1317,14 @@ fn flush_timeout_detaches_drains_held_by_grandchildren_and_huge_caps_saturate() 
     let engine = fake.engine().unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
     thread::scope(|scope| {
+        // The cap leaves the fake, a Python script, time to start and spawn its grandchild on a loaded machine before
+        // the flush is given up; the waits below only guard against a hang.
         scope.spawn(|| {
-            tx.send(engine.flush(&tree().name, Duration::from_millis(500))).unwrap();
+            tx.send(engine.flush(&tree().name, Duration::from_secs(3))).unwrap();
         });
-        let outcome = rx.recv_timeout(Duration::from_secs(10));
+        let outcome = rx.recv_timeout(Duration::from_secs(60));
         fs::write(&release, "").unwrap();
-        let hang_guard = Instant::now() + Duration::from_secs(10);
+        let hang_guard = Instant::now() + Duration::from_secs(60);
         while !release.with_file_name("release-grandchild.done").exists() {
             assert!(Instant::now() < hang_guard, "grandchild did not acknowledge release");
             thread::sleep(Duration::from_millis(5));

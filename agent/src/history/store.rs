@@ -651,7 +651,7 @@ pub fn history_path(conversation_id: &str, provider_session_id: &str) -> std::io
 /// argument stays in one place.
 ///
 /// On the FIRST write for a session -- the one that creates the file -- this also sweeps orphans
-/// (see [`remove_orphans`]). Only then: a sweep is a `read_dir` plus up to 17 record parses, and
+/// (see [`remove_orphans`]). Only then: a sweep is a `read_dir` plus one parse per kept record, and
 /// paying that on every turn boundary to catch something that can only change when a record is
 /// pruned would be wasteful. The sweep runs BEFORE the write, so the file this call is about to
 /// create can never be its own victim.
@@ -700,15 +700,18 @@ pub(crate) fn load_str(text: &str) -> Result<StoredHistory, HistoryLoadError> {
 /// result. A session with no record is not offerable, so its history has no reader.
 ///
 /// Best-effort and silent throughout: this is housekeeping running inside a write whose failure
-/// must not cost the caller its history. **An empty record list means "do nothing"**, because
-/// `recorded_session_ids` cannot distinguish "this conversation has no records" from "the
-/// conversation directory could not be read", and the second reading would delete every history
-/// file this conversation has.
+/// must not cost the caller its history. **A read failure never makes a history an orphan**:
+/// `recorded_session_ids` names an unreadable record's session by the record's file name, and
+/// answers `None` when the directory, one of its entries or the legacy file could not be read,
+/// and then nothing is deleted. An empty list does nothing either: a conversation with no records
+/// has no picker to judge "unreachable" by.
 fn remove_orphans(conversation_id: &str) {
     let Ok(dir) = conversation_history_dir(conversation_id) else {
         return;
     };
-    let recorded = crate::persistence::recorded_session_ids(conversation_id);
+    let Some(recorded) = crate::persistence::recorded_session_ids(conversation_id) else {
+        return;
+    };
     if recorded.is_empty() {
         return;
     }
@@ -1202,19 +1205,76 @@ mod tests {
         assert!(orphan.exists(), "a write that creates no file must not sweep");
     }
 
-    /// The ambiguity guard in `remove_orphans`: a conversation whose record directory cannot be
-    /// read at all reports zero recorded sessions, and treating that as "everything is an orphan"
-    /// would delete every history this conversation has.
+    /// The guard in `remove_orphans`: a conversation whose record directory cannot be read (here
+    /// it does not exist) gives `None`, and treating that as "everything is an orphan" would
+    /// delete every history this conversation has.
     #[test]
     fn a_conversation_with_no_readable_records_loses_no_history() {
         let conversation_id = setup();
         save(&history(&conversation_id, "sess-x")).unwrap();
-        // No record was ever written for this conversation, so `recorded_session_ids` is empty.
-        assert!(crate::persistence::recorded_session_ids(&conversation_id).is_empty());
+        // No record was ever written for this conversation, so there is no directory to read.
+        assert_eq!(crate::persistence::recorded_session_ids(&conversation_id), None);
         save(&history(&conversation_id, "sess-y")).unwrap();
         assert!(
             load(&conversation_id, "sess-x").is_ok(),
             "an ambiguous sweep must delete nothing"
+        );
+    }
+
+    /// A record that exists but cannot be read still names a session: its history is not an orphan.
+    /// Here one record is corrupt and another is refused by the private reader's mode check, each
+    /// beside a readable record; the first save of a new session must delete neither history, and
+    /// the sweep still runs for the rest (an orphan beside them goes).
+    #[test]
+    fn an_unreadable_record_keeps_its_sessions_history() {
+        let corrupt = |record: &std::path::Path| crate::test_tmp::write_private(record, "{ not a record").unwrap();
+        let wrong_mode = |record: &std::path::Path| {
+            std::fs::set_permissions(record, std::os::unix::fs::PermissionsExt::from_mode(0o666)).unwrap()
+        };
+        let spoilers: [(&str, &dyn Fn(&std::path::Path)); 2] = [("corrupt", &corrupt), ("wrong mode", &wrong_mode)];
+        for (what, spoil) in spoilers {
+            let conversation_id = setup();
+            record_for(&conversation_id, "sess-readable");
+            record_for(&conversation_id, "sess-spoiled");
+            save(&history(&conversation_id, "sess-readable")).unwrap();
+            save(&history(&conversation_id, "sess-spoiled")).unwrap();
+            spoil(
+                &crate::persistence::conversations_dir()
+                    .unwrap()
+                    .join(&conversation_id)
+                    .join("sess-spoiled.json"),
+            );
+            save(&history(&conversation_id, "sess-orphan")).unwrap();
+            save(&history(&conversation_id, "sess-new")).unwrap();
+            assert!(
+                load(&conversation_id, "sess-spoiled").is_ok(),
+                "a {what} record must not orphan its session's history"
+            );
+            assert!(load(&conversation_id, "sess-readable").is_ok());
+            assert!(
+                load(&conversation_id, "sess-orphan").is_err(),
+                "a session no record names is still swept beside a {what} record"
+            );
+        }
+    }
+
+    /// A legacy single-record file (`<conversation>.json` beside the directory) that cannot be read
+    /// may name a session no directory record names, and its name says nothing about which: the
+    /// sweep deletes nothing.
+    #[test]
+    fn an_unreadable_legacy_record_stops_the_sweep() {
+        let conversation_id = setup();
+        record_for(&conversation_id, "sess-dir");
+        save(&history(&conversation_id, "sess-dir")).unwrap();
+        save(&history(&conversation_id, "sess-legacy")).unwrap();
+        let legacy = crate::persistence::conversations_dir()
+            .unwrap()
+            .join(format!("{conversation_id}.json"));
+        crate::test_tmp::write_private(&legacy, "{ not a record").unwrap();
+        save(&history(&conversation_id, "sess-new")).unwrap();
+        assert!(
+            load(&conversation_id, "sess-legacy").is_ok(),
+            "an unreadable legacy record must not orphan the session it may name"
         );
     }
 

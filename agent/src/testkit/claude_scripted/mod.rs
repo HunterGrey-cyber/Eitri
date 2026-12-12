@@ -906,7 +906,8 @@ fn serve(mut stream: TcpStream, index: usize, shared: Arc<Shared>) {
         aborted_by_client: false,
         body_file: format!("body_{index}.json"),
     };
-    for name in ["anthropic-version", "anthropic-beta"] {
+    // `user-agent` names the CLI's entrypoint (`(external, <entrypoint>, ...)`), which the label scenarios read.
+    for name in ["anthropic-version", "anthropic-beta", "user-agent"] {
         if let Some(value) = request.headers.get(name) {
             record.headers.insert(name.into(), json!(value));
         }

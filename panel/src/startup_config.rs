@@ -52,6 +52,7 @@ fn checks<'a>(agents: &'a [&'a str]) -> Vec<(&'static str, Check<'a>)> {
         ),
         (prefs::CODEX_COMMAND_KEY, check(prefs::parse_codex_command)),
         (prefs::USER_SETTINGS_KEY, check(prefs::parse_user_settings)),
+        (prefs::CLAUDE_ENTRYPOINT_KEY, check(prefs::parse_claude_entrypoint)),
         (prefs::HISTORY_TURNS_KEY, check(prefs::parse_history_turns)),
         (
             eitri_core::attention::ChatOnPermission::KEY,
@@ -572,6 +573,38 @@ mod tests {
             let (kernel, problems) = settled(&format!("eitri.config.set(\"window.desktop_start\", {good:?})\n"));
             assert!(problems.is_empty(), "{good}: {problems:?}");
             assert_eq!(kernel.config.borrow().get("window.desktop_start"), Some(good));
+        }
+    }
+
+    #[test]
+    fn a_bad_claude_entrypoint_is_said_and_reads_as_unset_so_the_label_stays_eitri() {
+        for bad in ["\"off\"", "\"SDK\"", "\"sdk-ts\"", "false", "1"] {
+            let (kernel, problems) = settled(&format!("eitri.config.set(\"agent.claude_entrypoint\", {bad})\n"));
+            assert_eq!(problems.len(), 1, "{bad}: {problems:?}");
+            assert!(problems[0].contains("agent.claude_entrypoint"), "{bad}: {problems:?}");
+            assert!(
+                problems[0].contains(r#"must be "eitri" or "sdk""#),
+                "{bad}: {problems:?}"
+            );
+            assert!(problems[0].ends_with("the default is used"), "{bad}: {problems:?}");
+            let value = kernel.config.borrow().get("agent.claude_entrypoint").map(str::to_owned);
+            assert_eq!(value, None, "{bad}");
+            assert_eq!(
+                eitri_core::agent_prefs::parse_claude_entrypoint(None),
+                Ok(agent::claude_entrypoint::ClaudeEntrypoint::Eitri)
+            );
+        }
+        for (good, choice) in [
+            ("eitri", agent::claude_entrypoint::ClaudeEntrypoint::Eitri),
+            ("sdk", agent::claude_entrypoint::ClaudeEntrypoint::Sdk),
+        ] {
+            let (kernel, problems) = settled(&format!("eitri.config.set(\"agent.claude_entrypoint\", {good:?})\n"));
+            assert!(problems.is_empty(), "{good}: {problems:?}");
+            let value = kernel.config.borrow().get("agent.claude_entrypoint").map(str::to_owned);
+            assert_eq!(
+                eitri_core::agent_prefs::parse_claude_entrypoint(value.as_deref()),
+                Ok(choice)
+            );
         }
     }
 

@@ -3948,6 +3948,30 @@ fn a_swap_whose_other_half_cannot_start_moves_this_half_alone() {
     );
 }
 
+/// A swap whose own packet the link refuses settles as refused at once, keeping the workspace, and asks the other
+/// window for nothing. Fails if the group still waits for the other half's answer: no swap request was sent, nothing
+/// answers, and every later workspace move is refused as one already moving.
+#[test]
+fn a_swap_whose_packet_cannot_be_sent_settles_and_frees_the_next_move() {
+    let src = terminal_workspace();
+    let name = src.workspaces.borrow().current().to_owned();
+    src.port.refuse_kind("workspace_move", "the link refused it");
+    src.run(Action::WorkspaceSwapWindow);
+    assert!(
+        !src.sent().iter().any(|s| matches!(s.msg, Msg::Swap { .. })),
+        "no swap request follows a packet that never left"
+    );
+    // The group settles at the next drain; the refusal left no host op to drain this one.
+    src.woke();
+    assert!(src.workspaces.borrow().order().contains(&name));
+    assert!(src.toast().unwrap().contains("could not be sent"));
+    src.run(Action::WorkspaceToWindow { follow: false });
+    assert!(
+        !src.toast().unwrap().contains("already moving"),
+        "the failed swap's group is gone"
+    );
+}
+
 #[test]
 fn a_workspace_packet_that_fails_to_read_drops_the_arrivals_it_named() {
     let src = terminal_workspace();
@@ -4025,31 +4049,176 @@ fn arrive_base_group(src: &End, dst: &End) {
     }
     deliver_workspace(dst, workspace_packet(src));
     for (id, _) in offers.into_iter().rev() {
+        arrive_base_move(src, dst, id);
+    }
+}
+
+/// One base tab's move, offered and its workspace packet delivered, carried to its commit on both sides.
+fn arrive_base_move(src: &End, dst: &End, id: u64) {
+    src.ready(id);
+    src.chat_frozen(ViewId::BASE, id);
+    let record = src
+        .sent()
+        .into_iter()
+        .find_map(|s| match s.msg {
+            Msg::Move { mv, record } if mv == id => Some(record),
+            _ => None,
+        })
+        .unwrap();
+    dst.peer(PeerEvent::Move {
+        peer: PEER,
+        id: MoveId(id),
+        record,
+        fds: Descriptors::default(),
+    });
+    dst.chat(ChatEvent::PresenceHeld {
+        win: WIN,
+        mv: MoveId(id),
+    });
+    let ix = dst.port.sent().iter().filter(|s| s.confirmed).count() - 1;
+    dst.port.answer(ix, Ok(()));
+    dst.woke();
+    src.done(id);
+}
+
+/// Each base tab of a moving workspace is its own part of the group: the source keeps the workspace until every
+/// tab has decided. Fails if the tabs share one verdict, so the first commit settles the group and deletes the
+/// workspace while the second tab's move is still open.
+#[test]
+fn every_base_tab_of_a_moving_workspace_holds_the_source_workspace_until_it_decides() {
+    let src = base_workspace();
+    src.driver.run(WIN, Action::WorkspaceNew, Origin::Lua);
+    let name = src.workspaces.borrow().current().to_owned();
+    let dst = destination();
+    src.run(Action::WorkspaceToWindow { follow: false });
+    let offers: Vec<_> = src
+        .sent()
+        .into_iter()
+        .filter_map(|s| match s.msg {
+            Msg::MoveOffer { mv, module, .. } => Some((mv, ModuleId::parse(&module).unwrap())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(offers.len(), 2, "one move per base tab");
+    for (id, module) in &offers {
+        dst.offer_chat(*id, module.clone());
+    }
+    deliver_workspace(&dst, workspace_packet(&src));
+    arrive_base_move(&src, &dst, offers[0].0);
+    assert!(
+        src.workspaces.borrow().order().contains(&name),
+        "the second tab has not decided yet"
+    );
+    arrive_base_move(&src, &dst, offers[1].0);
+    assert!(
+        !src.workspaces.borrow().order().contains(&name),
+        "every tab moved, so the workspace left"
+    );
+}
+
+/// A workspace whose packet is over what one link packet carries (a later build's keys kept in it, here) is refused
+/// before any module is offered, and the source keeps it. Fails if the modules are offered anyway: the packet then
+/// fails to send, the destination places the modules as plain moves, and the source deletes the workspace once they
+/// commit.
+#[test]
+fn a_workspace_over_one_packet_is_refused_before_anything_leaves() {
+    let src = terminal_workspace();
+    let name = src.workspaces.borrow().current().to_owned();
+    let mut kept = src.workspaces.borrow().kept().clone();
+    let mut future = serde_json::Map::new();
+    future.insert(
+        "future_overlays".into(),
+        "x".repeat(crate::window_link::msg::INLINE_MAX).into(),
+    );
+    kept.per_workspace.insert(name.clone(), future);
+    src.workspaces.borrow_mut().retake_kept(kept);
+    src.run(Action::WorkspaceToWindow { follow: false });
+    let offered: Vec<u64> = src
+        .sent()
+        .iter()
+        .filter_map(|s| match s.msg {
+            Msg::MoveOffer { mv, .. } => Some(mv),
+            _ => None,
+        })
+        .collect();
+    for id in &offered {
+        src.ready(*id);
+        src.detached(*id, serde_json::json!({}), Handoff::new(Rc::new("terminal")));
+        src.done(*id);
+    }
+    assert!(
+        src.workspaces.borrow().order().contains(&name),
+        "the source keeps a workspace the other window never heard of"
+    );
+    assert!(
+        offered.is_empty(),
+        "nothing is offered for a workspace that cannot be sent"
+    );
+    assert!(src.toast().unwrap().contains("too large"));
+}
+
+/// A workspace showing only the editor, which never moves, offers nothing and stays. Fails if its empty group is
+/// sent: with no part to wait on, it settles as soon as the link takes the packet, and a link that has just ended
+/// takes it and drops it, so the source would delete a workspace that arrived nowhere.
+#[test]
+fn a_workspace_with_nothing_to_move_stays() {
+    let src = terminal_workspace();
+    crate::layout::hide(
+        &mut src.layout.borrow_mut(),
+        &terminal(),
+        &crate::layout::Frame::new(GRID, 1),
+    )
+    .unwrap();
+    let name = src.workspaces.borrow().current().to_owned();
+    src.run(Action::WorkspaceToWindow { follow: false });
+    assert!(
+        src.workspaces.borrow().order().contains(&name),
+        "the source keeps a workspace it sent nothing of"
+    );
+    assert!(
+        !src.sent().iter().any(|s| matches!(s.msg, Msg::WorkspaceMove { .. })),
+        "no packet for an empty workspace"
+    );
+    assert_eq!(src.toast().as_deref(), Some(super::workspace::NOTHING_MOVES_TEXT));
+}
+
+/// A workspace packet the link refuses gives up every move of its group, so nothing arrives as a plain move and the
+/// source keeps its workspace. Fails if the group is taken as published: the moves commit one by one and the source
+/// deletes a workspace the other window never made.
+#[test]
+fn a_workspace_packet_the_link_refuses_gives_up_every_move_and_keeps_the_workspace() {
+    let src = terminal_workspace();
+    let name = src.workspaces.borrow().current().to_owned();
+    src.port.refuse_kind("workspace_move", "the link is gone");
+    src.run(Action::WorkspaceToWindow { follow: false });
+    let offered: Vec<u64> = src
+        .sent()
+        .iter()
+        .filter_map(|s| match s.msg {
+            Msg::MoveOffer { mv, .. } => Some(mv),
+            _ => None,
+        })
+        .collect();
+    assert!(!offered.is_empty());
+    let aborted = |id: u64| {
+        src.sent()
+            .iter()
+            .any(|s| matches!(s.msg, Msg::MoveAbort { mv, .. } if mv == id))
+    };
+    for id in offered.iter().copied().filter(|id| !aborted(*id)) {
         src.ready(id);
-        src.chat_frozen(ViewId::BASE, id);
-        let record = src
-            .sent()
-            .into_iter()
-            .find_map(|s| match s.msg {
-                Msg::Move { mv, record } if mv == id => Some(record),
-                _ => None,
-            })
-            .unwrap();
-        dst.peer(PeerEvent::Move {
-            peer: PEER,
-            id: MoveId(id),
-            record,
-            fds: Descriptors::default(),
-        });
-        dst.chat(ChatEvent::PresenceHeld {
-            win: WIN,
-            mv: MoveId(id),
-        });
-        let ix = dst.port.sent().iter().filter(|s| s.confirmed).count() - 1;
-        dst.port.answer(ix, Ok(()));
-        dst.woke();
+        src.detached(id, serde_json::json!({}), Handoff::new(Rc::new("terminal")));
         src.done(id);
     }
+    assert!(
+        src.workspaces.borrow().order().contains(&name),
+        "the source keeps a workspace the other window never heard of"
+    );
+    assert!(
+        offered.iter().all(|id| aborted(*id)),
+        "every offered move is called off"
+    );
+    assert!(!src.layout.borrow().is_away(&terminal()));
 }
 
 #[test]

@@ -334,27 +334,24 @@ function M.setup(opts)
   end
   local group = api.nvim_create_augroup("EitriRemote", { clear = true })
   api.nvim_create_autocmd({ "BufEnter", "VimEnter" }, { group = group, callback = enter })
+  local function report_all()
+    vim.schedule(function()
+      for _, s in pairs(sessions) do
+        require("eitri.remote.sync").report(s, false)
+      end
+    end)
+  end
   api.nvim_create_autocmd(
-    {
-      "BufModifiedSet",
-      "BufWritePost",
-      "BufReadPost",
-      "BufUnload",
-      "BufFilePost",
-      "TextChanged",
-      "TextChangedI",
-    },
-    {
-      group = group,
-      callback = function()
-        vim.schedule(function()
-          for _, s in pairs(sessions) do
-            require("eitri.remote.sync").report(s, false)
-          end
-        end)
-      end,
-    }
+    { "BufWritePost", "BufReadPost", "BufUnload", "BufFilePost", "TextChanged", "TextChangedI" },
+    { group = group, callback = report_all }
   )
+  -- A buffer's 'modified' flag changing is its own event up to nvim 0.12; 0.13 removed that event and fires
+  -- OptionSet for 'modified' instead (also when an edit sets it), which older versions do only for `:set`.
+  if vim.fn.exists("##BufModifiedSet") == 1 then
+    api.nvim_create_autocmd("BufModifiedSet", { group = group, callback = report_all })
+  else
+    api.nvim_create_autocmd("OptionSet", { group = group, pattern = "modified", callback = report_all })
+  end
   api.nvim_create_autocmd("VimLeavePre", {
     group = group,
     callback = function()

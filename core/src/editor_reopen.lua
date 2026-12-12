@@ -151,7 +151,14 @@ api.nvim_create_autocmd('VimEnter', {
     end
     local initial_windows = layout_windows()
     local root = vim.base64.decode(input.root)
+    -- This process's CPU time in microseconds, beside the clock: a test compares the restore's work with plain opens
+    -- by it, which waiting for the CPU on a busy machine does not move.
+    local function cpu_now()
+      local usage = uv.getrusage()
+      return (usage.utime.sec + usage.stime.sec) * 1000000 + usage.utime.usec + usage.stime.usec
+    end
     local started, elapsed = uv.hrtime(), 0
+    local cpu_started, cpu_elapsed = cpu_now(), 0
     send('B ' .. token)
 
     local opened, gone, failed, squeezed = 0, 0, 0, 0
@@ -395,6 +402,7 @@ api.nvim_create_autocmd('VimEnter', {
       if not success or not answer then state.done = nil; return end
       state.restored = answer.json
       keep()
+      state.cpu = math.max(1, cpu_elapsed + cpu_now() - cpu_started)
       send(('O %s %d %d %d %d %.0f'):format(token, opened, gone, failed, squeezed,
         math.max(1, math.floor((elapsed + uv.hrtime() - started) / 1000))))
       notice('g', first_gone)
@@ -425,6 +433,7 @@ api.nvim_create_autocmd('VimEnter', {
       if completed then return end
       completed = true
       started = uv.hrtime()
+      cpu_started = cpu_now()
       if resize_id then api.nvim_del_autocmd(resize_id) end
       local restored = {}
       if not untouched() then
@@ -507,6 +516,7 @@ api.nvim_create_autocmd('VimEnter', {
       return
     end
     elapsed = uv.hrtime() - started
+    cpu_elapsed = cpu_now() - cpu_started
     local generation = 0
     resize_id = api.nvim_create_autocmd('VimResized', {
       group = group,

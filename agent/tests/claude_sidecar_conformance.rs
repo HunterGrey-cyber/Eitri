@@ -427,8 +427,8 @@ fn real_close_session_fail_closes_a_pending_permission() {
 /// separately because the two backends express the same policy through different mechanisms: legacy
 /// passes `--disallowedTools` on the command line, the sidecar sends `ClaudeHostPolicy.tool_policy`
 /// over gRPC, and since 2026-09-18 both are built from `disallowed_tools_for(mode)` -- one
-/// `disallowed_tools()` under the shared gate. A change that kept one working and broke the other
-/// would be invisible in the other file.
+/// `disallowed_tools()` under the shared gate, to which the sidecar adds only the `Artifact` tools. A
+/// change that kept one working and broke the other would be invisible in the other file.
 #[test]
 #[ignore]
 fn real_edit_under_the_auto_gate_on_the_sidecar_path() {

@@ -1,5 +1,5 @@
 [English](pages.md) | 简体中文
-<!-- translated-from: pages.md sha256=c53bfc9d6e1ce02f57aaf30a7590243bffe69d0e22f4b2f44cc67c1abca57d41 -->
+<!-- translated-from: pages.md sha256=33be2506c3f2588cd33db89a9e2e85cdfe9079b62c50eca0d768d40606c9a958 -->
 
 # 你自己做的页面
 
@@ -143,7 +143,7 @@ async function start() {
       if (action === "note.back") { host.call("layout.focus", { target: "editor" }); return true; }
       return false;
     },
-    initial: { timeoutlen: hello.timeoutlen, hasKeys: true, prefix: hello.prefix, settings: hello.keys_settings },
+    initial: { timeoutlen: hello.timeoutlen, prefix: hello.prefix, settings: hello.keys_settings },
   });
 }
 

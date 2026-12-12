@@ -42,18 +42,35 @@ pub enum Verdict {
     Refused(String),
 }
 
-/// One workspace's modules on their way: each module's own move commits or is refused.
+/// One workspace's modules on their way: each module's own move commits or is refused. Each part has its own slot,
+/// keyed by something unique to it, and a label its toast names it by.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkspaceMove {
     name: String,
-    modules: BTreeMap<String, Option<Verdict>>,
+    modules: BTreeMap<String, Part>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Part {
+    label: String,
+    verdict: Option<Verdict>,
 }
 
 impl WorkspaceMove {
+    /// Parts named by their keys.
     pub fn new(name: &str, modules: impl IntoIterator<Item = String>) -> Self {
+        Self::labelled(name, modules.into_iter().map(|m| (m.clone(), m)))
+    }
+
+    /// Parts given as `(key, label)`: the key decides the slot, so two parts with one label (two conversations of
+    /// one view) are still two slots.
+    pub fn labelled(name: &str, parts: impl IntoIterator<Item = (String, String)>) -> Self {
         WorkspaceMove {
             name: name.to_string(),
-            modules: modules.into_iter().map(|m| (m, None)).collect(),
+            modules: parts
+                .into_iter()
+                .map(|(key, label)| (key, Part { label, verdict: None }))
+                .collect(),
         }
     }
 
@@ -65,11 +82,11 @@ impl WorkspaceMove {
         self.name = to.to_owned();
     }
 
-    /// False for a module not in this move or already decided.
-    pub fn record(&mut self, module: &str, verdict: Verdict) -> bool {
-        match self.modules.get_mut(module) {
-            Some(slot) if slot.is_none() => {
-                *slot = Some(verdict);
+    /// False for a key not in this move or already decided.
+    pub fn record(&mut self, key: &str, verdict: Verdict) -> bool {
+        match self.modules.get_mut(key) {
+            Some(part) if part.verdict.is_none() => {
+                part.verdict = Some(verdict);
                 true
             }
             _ => false,
@@ -78,14 +95,15 @@ impl WorkspaceMove {
 
     /// Every module committed or refused: the destination may switch to the workspace.
     pub fn settled(&self) -> bool {
-        self.modules.values().all(Option::is_some)
+        self.modules.values().all(|part| part.verdict.is_some())
     }
 
+    /// Each refused part, by its label, with the reason.
     pub fn refusals(&self) -> Vec<(String, String)> {
         self.modules
-            .iter()
-            .filter_map(|(m, v)| match v {
-                Some(Verdict::Refused(why)) => Some((m.clone(), why.clone())),
+            .values()
+            .filter_map(|part| match &part.verdict {
+                Some(Verdict::Refused(why)) => Some((part.label.clone(), why.clone())),
                 _ => None,
             })
             .collect()

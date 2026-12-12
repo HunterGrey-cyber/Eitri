@@ -1673,6 +1673,34 @@ fn desk_revoke_is_recorded_by_desk() {
 }
 
 #[test]
+fn revoke_redraws_a_list_already_shown() {
+    let scratch = Scratch::new();
+    let window = Window::new(&scratch, INSTANCE_A);
+    let mut client = window.connect();
+    let _gate = recording_gate(&window.handle, &[1], Rc::new(Cell::new(false)));
+    let (device, _) = window.enroll_with_yes(&mut client, "Pixel", "watch");
+    let (other, _) = window.enroll_with_yes(&mut client, "Tablet", "watch");
+    let lists = window.count("remote_devices");
+    window.page(ViewId::BASE, "remote_devices_open", "o1", "");
+    assert_eq!(window.listed(lists).len(), 2);
+    let lists = window.count("remote_devices");
+
+    window.revoke_from_the_list(&device);
+    window.turn_until("the device leaves the store", || {
+        stored(&scratch.store(), &device).is_none()
+    });
+    window.turn_until("device workers idle", || !window.socket.devices_busy());
+    window.turn();
+    let after = window.listed(lists);
+    let ids: Vec<&str> = after.iter().map(|d| d["id"].as_str().unwrap()).collect();
+    assert_eq!(
+        ids,
+        [other.as_str()],
+        "the open list is drawn again without the revoked device"
+    );
+}
+
+#[test]
 fn revoke_from_the_list_closes_the_phone() {
     let scratch = Scratch::new();
     let window = Window::new(&scratch, INSTANCE_A);

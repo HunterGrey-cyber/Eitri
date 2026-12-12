@@ -394,9 +394,10 @@ fn translate_one(event: ProtoSessionEvent, expect: CliExpectation) -> Option<Vec
                 return None;
             };
             if changed.bypass_default_deny_applied {
-                // Eitri states `unrestricted` on every session (bypass denies nothing, since a mode
-                // named bypass should hold every permission), so this must never happen. If it
-                // does, Verdandi now denies Bash/Write/Edit/NotebookEdit.
+                // Eitri states a non-empty deny list on every session (the `Artifact` tools only; bypass denies
+                // nothing more, since a mode named bypass should hold every permission), which keeps the
+                // floor off, so this must never happen. If it does, Verdandi now denies
+                // Bash/Write/Edit/NotebookEdit.
                 eprintln!("agent: ClaudeSidecarProvider: entering bypass applied Verdandi's conservative floor");
             }
             one(AgentDomainEvent::PermissionModeChanged {

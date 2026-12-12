@@ -1,5 +1,6 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import { parseNotation } from "./notation";
+import { parseNotation, strokeOf } from "./notation";
 import { createResolver } from "./resolver";
 import { GENERIC_ROWS, type Row } from "./rows";
 
@@ -22,6 +23,19 @@ describe("resolver", () => {
     now = 1001;
     expect(resolver.feed(stroke("g"))).toEqual({ kind: "none" });
     expect(resolver.feed(stroke("g"))).toEqual({ kind: "pending", prefix: "g", length: 1 });
+  });
+
+  it("a key typed with Shift on a layout that needs it for `/`, `=` and digits meets the plain binding", () => {
+    const rows: Row[] = [
+      { action: "find.open", keys: ["/"], context: "page", desc: "find" },
+      { action: "zoom.reset", keys: ["="], context: "page", desc: "zoom" },
+      { action: "tab.first", keys: ["1"], context: "page", desc: "first" },
+    ];
+    for (const [key, action] of [["/", "find.open"], ["=", "zoom.reset"], ["1", "tab.first"]]) {
+      const resolver = createResolver(rows, () => 1000, () => 0);
+      const typed = strokeOf(new KeyboardEvent("keydown", { key, shiftKey: true }));
+      expect(resolver.feed(typed)).toEqual({ kind: "action", action });
+    }
   });
 
   it("]q waits after ] and completes on q", () => {

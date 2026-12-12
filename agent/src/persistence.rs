@@ -277,7 +277,7 @@ fn read_conversation_records(conversation_id: &str) -> Vec<ConversationRecord> {
             if path.extension().and_then(|e| e.to_str()) != Some("json") {
                 return None;
             }
-            serde_json::from_str(&crate::private_fs::read_private_to_string(&path).ok()?).ok()
+            read_record(&path).ok()
         })
         .collect();
     if let Some(legacy) = read_legacy_record(&dir) {
@@ -286,21 +286,44 @@ fn read_conversation_records(conversation_id: &str) -> Vec<ConversationRecord> {
     records
 }
 
-/// Every `provider_session_id` this conversation still has a record for, in no particular order.
+/// Every `provider_session_id` this conversation has a record for, in no particular order; `None` when that
+/// cannot be known for certain.
 ///
-/// Both layouts, because `read_conversation_records` reads both. The one caller is
-/// `history::store`'s orphan sweep, which deletes a stored history whose session is no longer
-/// offerable; an id missing here is exactly what "no longer offerable" means, since the picker is
-/// built from the same function.
-///
-/// An EMPTY result is deliberately ambiguous and its caller must treat it as such: it means "no
-/// records" and "the directory could not be read" alike, and deleting every history file on the
-/// strength of a failed `read_dir` would be the worst possible reading of it.
-pub(crate) fn recorded_session_ids(conversation_id: &str) -> Vec<String> {
-    read_conversation_records(conversation_id)
-        .into_iter()
-        .map(|r| r.provider_session_id)
-        .collect()
+/// Both layouts, because `read_conversation_records` reads both. The one caller is `history::store`'s orphan
+/// sweep, which deletes a stored history whose session is no longer offerable, so a session left out of the answer
+/// loses its history. A record file is `<provider_session_id>.json` (`record_path`), so every record names its
+/// session by its file name, and that name is in the answer whether or not the file can be read or parsed (`prune`
+/// keeps such files, and their sessions keep their histories with them); a readable record adds the id it holds
+/// too. What cannot be named that way is `None`, and the sweep deletes nothing: the directory or one of its
+/// entries that cannot be read, a legacy file that exists but cannot be read (its name is the conversation's),
+/// and a conversation directory that does not exist (nothing was ever recorded there).
+pub(crate) fn recorded_session_ids(conversation_id: &str) -> Option<Vec<String>> {
+    let dir = conversation_dir(conversation_id).ok()?;
+    let mut ids = Vec::new();
+    for entry in std::fs::read_dir(&dir).ok()? {
+        let path = entry.ok()?.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+            ids.push(stem.to_owned());
+        }
+        if let Ok(record) = read_record(&path) {
+            ids.push(record.provider_session_id);
+        }
+    }
+    match read_record(&dir.with_extension("json")) {
+        Ok(legacy) => ids.push(legacy.provider_session_id),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return None,
+    }
+    Some(ids)
+}
+
+/// One record file, read through the private reader and parsed; a parse failure is `InvalidData`.
+fn read_record(path: &Path) -> std::io::Result<ConversationRecord> {
+    let text = crate::private_fs::read_private_to_string(path)?;
+    serde_json::from_str(&text).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
 }
 
 /// Whether this conversation keeps as many records as the cap allows, so the next new session drops the oldest
@@ -331,8 +354,7 @@ pub fn conversation_is_full(conversation_id: &str) -> bool {
 /// only writer went through the same `conversation::epoch_millis`. It does not rank below newer
 /// records by failing to parse; it ranks by its real timestamp, and can legitimately sit above one.
 fn read_legacy_record(dir: &Path) -> Option<ConversationRecord> {
-    let legacy = dir.with_extension("json");
-    serde_json::from_str(&crate::private_fs::read_private_to_string(&legacy).ok()?).ok()
+    read_record(&dir.with_extension("json")).ok()
 }
 
 /// `$XDG_STATE_HOME/eitri/conversations/` -- see `state_dirs` for the full rule, and for the one

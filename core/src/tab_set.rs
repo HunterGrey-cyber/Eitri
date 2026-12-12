@@ -6451,7 +6451,11 @@ impl TabSet {
     /// The held messages, oldest first, for the panel to merge into the box. A message already
     /// sent into the running turn stays: the agent may have read it, and taking it back would not unsay it.
     /// Their images go back into the tab's draft, ready, and each message names its own in order.
+    /// Nothing while the tab is frozen for a move: its queue is in the move's record, which the other window sends.
     pub fn take_back_queue(&mut self, id: TabId) -> Vec<QueuedDraft> {
+        if self.moving.contains(&id.0) {
+            return Vec::new();
+        }
         let Some(tab) = self.get_mut(id) else { return Vec::new() };
         tab.settle_steered();
         tab.session.queue_error = None;
@@ -6957,7 +6961,8 @@ impl TabSet {
     }
 
     /// Tabs whose unsent text would go with the window: a tab that is not saved (it has no session yet, or `saving`
-    /// says the window keeps no tabs), or text too long for the file. The window's close asks about these.
+    /// says the window keeps no tabs), a remote tab (its entry keeps where its agent is, not a draft), or text too
+    /// long for the file. The window's close asks about these.
     ///
     /// `held` is the words a tab has that are not in its draft yet (a message waiting for the editor), which a close
     /// would put in the draft, after them what was typed since: the tab counts once.
@@ -6980,11 +6985,12 @@ impl TabSet {
             .count()
     }
 
-    /// Whether [`Self::saved_snapshot`] lists `tab`.
+    /// Whether [`Self::saved_snapshot`] lists `tab` among the tabs whose draft it keeps. A remote tab is saved apart,
+    /// with no draft ([`Self::saved_remote_tabs`]), so it is not one of them.
     fn saves(&self, tab: &Tab) -> bool {
         let kept = match tab.agent.is_external() {
             true => tab.resumable(self.kind) || tab.failed_resume.is_some(),
-            false => tab.agent == AgentId::Claude && self.kind == BackendKind::Sidecar,
+            false => tab.agent == AgentId::Claude && !tab.is_remote() && self.kind == BackendKind::Sidecar,
         };
         kept && self.saved_session_id(tab).is_some()
     }

@@ -1,5 +1,5 @@
 [English](configuration.md) | 简体中文
-<!-- translated-from: configuration.md sha256=cb4ad53c073e05b1fb74f3b1ef7bab29f235f9df675b4b5461c0f3fa2d1ccb5c -->
+<!-- translated-from: configuration.md sha256=f7c3e91a316d23a3283d1a4fc22881cf0a08919392677eed31d7c54992fc2474 -->
 
 # 配置
 
@@ -84,6 +84,7 @@ API 定义保存在 `$XDG_DATA_HOME/eitri/lua/meta/eitri.lua`；`XDG_DATA_HOME` 
 | `agent.diagrams` | `"on"` 或 `"off"` | `"on"` | 在支持图表的主机上，将智能体回复中已闭合的 Mermaid 代码块绘制为图表。计划、问题预览、手机记录和 Mac 主机仍显示源码。复制代码时取得源码；复制整行时在图表位置放入带围栏的源码。 |
 | `agent.thinking` | `"collapsed"`、`"preview"`、`"expanded"` 或 `"hidden"` | `"collapsed"` | agent 面板怎样显示 agent 的思考过程。`"collapsed"` 每段思考画成一行不显眼的行，像工具输出一样用 `Enter` 展开；`"preview"` 在一段思考还在写的时候，另外在一个不会变高的框里显示它最新的几行；`"expanded"` 完整显示每段思考；`"hidden"` 一段也不显示。无论这里怎么设，`zi`（输入框里是 `Ctrl+o`）都会完整显示每段思考。 |
 | `agent.user_settings` | `true` / `"on"` 或 `false` / `"off"` | `true` | agent 会话是否加载你自己的 Claude Code 配置（你的 hook、插件、skill、`CLAUDE.md` 和权限规则），和终端里的 `claude` 一样。`false` 把你自己的配置排除在外；项目自己的配置由[信任](permissions.zh-CN.md)管，不由这个键管。 |
+| `agent.claude_entrypoint` | `"eitri"` 或 `"sdk"` | `"eitri"` | Eitri 为 Claude 标签页启动 Claude CLI 时给它的名字（CLI 从 `CLAUDE_CODE_ENTRYPOINT` 读取）。`"sdk"` 保留 Agent SDK 自己的名字。如果启动 Eitri 的环境里已经设了 `CLAUDE_CODE_ENTRYPOINT`，就用那个值，这个键不起作用。 |
 | `agent.editor.tools` | `true` / `"on"` 或 `false` / `"off"` | `true` | 任何标签页里的 agent 是否得到[编辑器工具](editor-tools.zh-CN.md)。`false` 一个都不声明；已经在运行的会话沿用它开始时的工具。 |
 | `agent.editor.tool.<name>` | `true` / `"on"` 或 `false` / `"off"` | `true`，`nvim_exec` 是 `false` | 按名字指定其中一个工具：`open_file`、`read_buffer`、`editor_state`、`diagnostics`、`usages`、`hover`、`symbols`、`lsp_rename`、`format`、`lsp_code_actions`、`apply_code_action`、`apply_proposal` 或 `nvim_exec`。每个工具都是开着的，除非你关掉；[`nvim_exec`](editor-tools.zh-CN.md#nvim-exec) 相反，你打开之前一直是关的。Eitri 不认识的名字会在启动时被列出并指出是哪个键，那个开关保持默认。 |
 | `agent.editor.follow` | `true` / `"on"` 或 `false` / `"off"` | `false` | 新标签页是否在编辑器里跟随 agent 已完成的修改（[编辑器工具](editor-tools.zh-CN.md#following)）。此后每个标签页自己的选择（`Space e`）优先。值不对会在启动时被列出并指出是哪个键，设置保持关闭。 |

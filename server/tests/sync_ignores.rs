@@ -235,6 +235,24 @@ async fn git_failure_refuses_instead_of_falling_back_to_defaults() {
 }
 
 #[tokio::test]
+async fn git_killed_by_a_signal_refuses_instead_of_reading_not_ignored() {
+    let mut f = Fixture::new(true);
+    f.write(".gitignore", "/app/\n/sub/inner/\n");
+    f.write("app/.env", "secret");
+    f.write("sub/inner/.env", "secret");
+    // Reads its input first, so the batch check dies by the signal rather than by a broken input pipe.
+    f.script(
+        "for a; do [ \"$a\" = check-ignore ] && { /bin/cat >/dev/null; kill -9 $$; }; done\nexec /usr/bin/git \"$@\"",
+    );
+    // The excluded root's own check, then a depth batch of directory checks.
+    for root in [f.root.join("app"), f.root.clone()] {
+        let answer = f.handler().response(root.to_str().unwrap()).await;
+        assert!(answer.refusal.contains("signal 9"), "{root:?}: {answer:?}");
+        assert!(answer.patterns.is_empty(), "{root:?}: {:?}", answer.patterns);
+    }
+}
+
+#[tokio::test]
 async fn git_output_is_bounded() {
     let mut f = Fixture::new(false);
     f.script("exec /usr/bin/head -c 16777217 /dev/zero");

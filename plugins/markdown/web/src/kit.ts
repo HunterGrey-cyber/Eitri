@@ -25,7 +25,7 @@ export type InstallOptions = {
   rows: Row[];
   run(action: string, ev: KeyboardEvent): boolean;
   targets?: () => HintTarget[];
-  initial?: { timeoutlen: number; hasKeys: boolean; prefix?: string | null; settings?: unknown };
+  initial?: { timeoutlen: number; hasKeys?: boolean; prefix?: string | null; settings?: unknown };
   labels?: KitLabels;
   find?: { root?: () => Element | null; exclude?: string };
   /** Version 4 and later: where `G` takes the window. */

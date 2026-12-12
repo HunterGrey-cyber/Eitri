@@ -51,6 +51,7 @@ pub mod account;
 pub mod chat_mover;
 #[cfg(target_os = "linux")]
 pub mod child;
+pub mod claude_entrypoint;
 pub mod external;
 pub mod external_link;
 pub mod external_writer;

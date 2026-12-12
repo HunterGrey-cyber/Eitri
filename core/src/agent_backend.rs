@@ -2069,6 +2069,7 @@ impl AgentBackend {
         permission_id: &str,
         decision: PermissionDecision,
     ) -> Result<(), BackendError> {
+        self.only_a_refusal_for_an_artifact_tool(permission_id, &decision)?;
         match self {
             AgentBackend::Legacy(session) => {
                 session.respond_permission(permission_id, decision)?;
@@ -2081,12 +2082,123 @@ impl AgentBackend {
         }
     }
 
+    /// Refuses every Claude request for an Artifact tool still pending that the host has not answered yet, on every
+    /// drain and in every mode, before the drain's events are judged. `decide` refuses the requests it judges, but a
+    /// card can be drawn from the projection without it (a resync after an overflow, a card raised in plan mode, a
+    /// host answer that failed to send); this leaves none of them waiting on a person. Nothing is answered on a
+    /// session that reported a policy it was not asked for (`session_tripped`), as everywhere else; there the card
+    /// takes only a deny (`only_a_refusal_for_an_artifact_tool`). A request the person already answered, or whose host
+    /// answer is on its way, was lost (`resend_lost_when_back` sends that one again) or was refused (the person's card
+    /// from then on), is left alone: nothing answers it a second time. An external agent's tools are not the CLI's.
+    fn refuse_pending_artifact_requests(
+        &mut self,
+        project_root: GateRoot<'_>,
+        mode: PermissionMode,
+        host_answered: &mut BTreeSet<String>,
+        approvals: &mut HumanApprovals,
+        user_answered: &BTreeSet<String>,
+        answered_for_you: &mut AnsweredForYou,
+    ) {
+        if self.agent().is_external() {
+            return;
+        }
+        // Its own statement: the projection guard is gone before any answer locks it again.
+        let pending: Vec<(
+            String,
+            Option<String>,
+            String,
+            serde_json::Value,
+            Option<agent::ProviderPrompt>,
+        )> = {
+            let projection = self.projection();
+            if session_tripped(&projection) {
+                return;
+            }
+            projection
+                .pending_permissions
+                .iter()
+                .filter(|(id, p)| {
+                    agent::claude_entrypoint::is_artifact_tool(&p.tool_name)
+                        && !host_answered.contains(*id)
+                        && !user_answered.contains(*id)
+                        && !approvals.host_sends.contains(id)
+                        && !approvals.lost.ids().any(|lost| lost == *id)
+                        && !approvals.fell_back.contains(*id)
+                })
+                .map(|(id, p)| {
+                    (
+                        id.clone(),
+                        p.tool_use_id.clone(),
+                        p.tool_name.clone(),
+                        p.input.clone(),
+                        p.provider_prompt.clone(),
+                    )
+                })
+                .collect()
+        };
+        // The link is read only when there is something to answer: a drain with no such request reads nothing
+        // beyond what it read before this sweep existed, so the link poll later in the drain sees the same state.
+        if pending.is_empty() {
+            return;
+        }
+        let remote = matches!(project_root, GateRoot::RemoteWithoutFacts | GateRoot::RemoteWithFacts)
+            || self.link_state().is_some();
+        for (permission_id, tool_use_id, tool_name, input, provider_prompt) in pending {
+            let planned = artifact_refusal(&GateRequest {
+                permission_id: &permission_id,
+                tool_use_id: &tool_use_id,
+                tool_name: &tool_name,
+                input: &input,
+                provider_prompt: provider_prompt.as_ref(),
+            });
+            self.answer_and_record(
+                planned,
+                host_answered,
+                approvals,
+                answered_for_you,
+                remote.then_some(mode),
+            );
+        }
+    }
+
+    /// Refuses, before anything is sent, every answer but a refusal to a Claude request for an Artifact tool,
+    /// whoever chose it: a card, `approve_pending` on entering bypass, a deferral. `decide` refuses such a call
+    /// itself, so a card for one is drawn only where a request is carded before `decide` sees it (a trip, plan
+    /// mode, a host answer that failed to send); there the person can only deny it. An external agent's tools are
+    /// not the CLI's and are left alone.
+    fn only_a_refusal_for_an_artifact_tool(
+        &self,
+        permission_id: &str,
+        decision: &PermissionDecision,
+    ) -> Result<(), BackendError> {
+        if matches!(decision, PermissionDecision::Deny { .. }) || self.agent().is_external() {
+            return Ok(());
+        }
+        // Its own statement: the projection guard is gone before the answer locks it again.
+        let tool = self
+            .projection()
+            .pending_permissions
+            .get(permission_id)
+            .map(|p| p.tool_name.clone());
+        match tool {
+            Some(tool) if agent::claude_entrypoint::is_artifact_tool(&tool) => {
+                eprintln!("[permission] not answering {tool} with anything but a refusal: it never runs here");
+                Err(BackendError {
+                    message: format!("{tool} never runs in Eitri; only a deny can answer it"),
+                    benign: true,
+                })
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// Sends a card answer through the provider's asynchronous path; legacy replies synchronously.
     pub fn respond_permission_async(
         &mut self,
         permission_id: &str,
         decision: PermissionDecision,
     ) -> Result<agent::InteractionSend, BackendError> {
+        self.only_a_refusal_for_an_artifact_tool(permission_id, &decision)?;
         match self {
             Self::Legacy(_) => {
                 self.respond_permission(permission_id, decision)?;
@@ -2444,6 +2556,14 @@ impl AgentBackend {
         };
         #[cfg(test)]
         drain_test_hooks::after_take(self);
+        self.refuse_pending_artifact_requests(
+            project_root,
+            mode,
+            host_answered,
+            approvals,
+            user_answered,
+            answered_for_you,
+        );
         // A prompt can precede the acknowledgement of the approval that covers it. Keep it
         // pending, and reconsider it from canonical state after that send settles. A backend's
         // resync may have dropped a turn boundary, so recorded approvals end with it; this is the
@@ -3767,6 +3887,7 @@ fn record_host_answer(
         tool_use_id: call,
         tool_name,
         deferred: decision.defers(),
+        refused: matches!(decision, PermissionDecision::Deny { .. }),
     });
     host_answered.insert(permission_id);
     // Used up once it answered one prompt: a later prompt under this id is a card.
@@ -4123,10 +4244,15 @@ impl Sequence {
         self.pending && !self.seen
     }
 
-    /// How the request is judged: by where the CLI stood for its call, and where the session stands now. Plan
-    /// mode at either is plan mode; a move into it at either, or plan mode now for a call never seen, is either.
-    /// A session leaving plan mode whose CLI has reported its way out is executing here; nothing is answered
-    /// automatically until the tab has taken up its new mode (`plan_holds`).
+    /// How the request is judged: by where the CLI stood for its call, and where the session stands now. Plan mode at
+    /// both is plan mode, and executing at both is executing; anything else is either: a move into plan mode at
+    /// either, plan mode now for a call never seen, and a call's mark and the session's mode now that disagree. A call
+    /// that began in plan mode while the session no longer plans is one the model queued behind its plan in the same
+    /// message, whose request comes once the CLI runs the mode the plan was approved into; a call that began before
+    /// plan mode while the session plans now may have asked before the CLI entered it. Either way a plan-mode deferral
+    /// could reach the CLI's own auto mode, so a tab whose mode cards the call still cards it. A session leaving plan
+    /// mode whose CLI has reported its way out is executing here; nothing is answered automatically until the tab has
+    /// taken up its new mode (`plan_holds`).
     ///
     /// The scripted host of layer (a) keeps a hand copy of this rule, which cannot depend on this crate
     /// (`agent::testkit::claude_scripted::gate_answer::judged_phase`); change both together.
@@ -4139,13 +4265,11 @@ impl Sequence {
     /// the `EnterPlanMode` and the `plan` report that came between. Such a request is judged in either mode, which
     /// gives a card wherever the two disagree.
     fn phase(&self, ordered: bool) -> RequestPhase {
-        use agent::CallPlanMark::{Moving, Planning};
+        use agent::CallPlanMark::Planning;
         match (self.seen.then_some(self.mark).flatten(), self.now) {
-            (Some(Moving), _) | (_, Some(Moving)) => RequestPhase::Uncertain,
-            (_, Some(Planning)) if !self.seen => RequestPhase::Uncertain,
-            (Some(Planning), _) | (_, Some(Planning)) => RequestPhase::Planning,
-            (None, None) if ordered && !self.seen => RequestPhase::Uncertain,
-            (None, None) => RequestPhase::Executing,
+            (Some(Planning), Some(Planning)) => RequestPhase::Planning,
+            (None, None) if self.seen || !ordered => RequestPhase::Executing,
+            _ => RequestPhase::Uncertain,
         }
     }
 }
@@ -4269,6 +4393,24 @@ fn is_own_tool(tool_name: &str, own_tools: Option<&BTreeSet<String>>) -> bool {
         .is_some_and(|tool| declared.contains(tool))
 }
 
+/// The host's refusal of a Claude request for an Artifact tool: chosen by `decide` and by
+/// `AgentBackend::refuse_pending_artifact_requests`, sent and recorded like every host answer.
+fn artifact_refusal(request: &GateRequest<'_>) -> PlannedAnswer {
+    PlannedAnswer::plain(
+        request,
+        PermissionDecision::Deny {
+            reason: Some(agent::claude_entrypoint::ARTIFACT_REFUSAL.to_string()),
+        },
+        if request.provider_prompt.is_some() {
+            GateOrigin::ProviderPrompt
+        } else {
+            GateOrigin::GateRequest
+        },
+        format!("refused, never run here: {}", request.tool_name),
+        format!("refuse {}", request.tool_name),
+    )
+}
+
 /// How the host answers one gate request without a card, or `None` when it is a card (the reason
 /// logged here). The rules are `AgentBackend::answer_what_needs_no_human`'s; this only chooses, and
 /// reads whatever must be read before an answer is sent (whether a `Write` creates its file: once
@@ -4325,6 +4467,13 @@ fn decide(request: GateRequest<'_>, judge: Judge<'_>) -> Option<PlannedAnswer> {
                 format!("allow {tool_name} in bypass"),
             )
         });
+    }
+    // Ahead of every other rule, the CLI's own prompts, plan mode and bypass included: an Artifact tool publishes
+    // away from the machine and the panel has no view of it, so no mode, rule or card lets one run. Every sidecar
+    // session denies them to the CLI (`agent::claude_entrypoint::SIDECAR_DENIED_TOOLS`); this is for a call that
+    // reaches the gate all the same.
+    if agent::claude_entrypoint::is_artifact_tool(tool_name) {
+        return Some(artifact_refusal(&request));
     }
     if planning.is_some() && provider_prompt.is_some() {
         eprintln!("[permission] asking the user: {tool_name} (the CLI asked in plan mode)");
@@ -4571,7 +4720,10 @@ fn decide_in_phase<'a>(
             let executing = decide(request, judge(None));
             let planning = decide(request, judge(Some(in_plan)));
             match (executing, planning) {
-                (Some(executing), Some(planning)) if executing.decision == planning.decision => Some(planning),
+                (Some(executing), Some(planning)) if executing.decision == planning.decision => Some(PlannedAnswer {
+                    creates_file: planning.creates_file.or(executing.creates_file),
+                    ..planning
+                }),
                 (None, _) | (_, None) => None,
                 (Some(_), Some(_)) => {
                     eprintln!(
@@ -4998,8 +5150,11 @@ pub struct GateAnswer {
     /// The call the request gates, when it named one.
     pub tool_use_id: Option<String>,
     pub tool_name: String,
-    /// `true` for a deferral to the CLI's own auto mode, `false` for an `allow`.
+    /// `true` for a deferral to the CLI's own auto mode, `false` for an `allow` or a refusal.
     pub deferred: bool,
+    /// `true` for a refusal: the gate denies an Artifact tool in every mode (`decide`).
+    #[serde(default)]
+    pub refused: bool,
 }
 
 /// The tools the acceptEdits fast path applies to -- `agent::permission_policy`'s own (private)
@@ -9940,6 +10095,232 @@ mod question_tests {
             assert_eq!(state_of(&backend, "q1"), Some(QuestionState::Waiting), "{mode:?}");
             backend.shutdown();
         }
+    }
+
+    /// Every Artifact tool is refused by the gate itself, without a card, in every mode: plan mode, an auto session's
+    /// deferral, bypass and the CLI's own prompt included. An external agent's tool of the same name is not the CLI's.
+    #[test]
+    fn decide_refuses_an_artifact_tool_in_every_mode_without_a_card() {
+        let root = agent::state_dirs::test_workspace_dir("artifact-decide");
+        let places = agent::EitriPlaces::default();
+        let rules = agent::PrefixRules::default();
+        let plan = |origin| {
+            Some(PlanGate {
+                origin,
+                cli_runs_auto: true,
+                main_thread: true,
+            })
+        };
+        let prompt = agent::ProviderPrompt {
+            reason: Some("asked".into()),
+            ..Default::default()
+        };
+        let input = serde_json::json!({ "title": "t", "content": "<h1>x</h1>" });
+        let tool_use_id = Some("tu-1".to_string());
+        for tool in ["Artifact", "ArtifactCheck", "ArtifactComments", "ArtifactData"] {
+            for (mode, defers, planning) in [
+                (PermissionMode::Manual, false, None),
+                (PermissionMode::Auto, false, None),
+                (PermissionMode::Auto, true, None),
+                (PermissionMode::Bypass, false, None),
+                (PermissionMode::Auto, true, plan(PermissionMode::Auto)),
+                (PermissionMode::Bypass, true, plan(PermissionMode::Bypass)),
+            ] {
+                for asked in [None, Some(&prompt)] {
+                    for external in [false, true] {
+                        let planned = decide(
+                            GateRequest {
+                                permission_id: "p1",
+                                tool_use_id: &tool_use_id,
+                                tool_name: tool,
+                                input: &input,
+                                provider_prompt: asked,
+                            },
+                            Judge {
+                                mode,
+                                external,
+                                defers_to_the_cli: defers,
+                                own_tools: None,
+                                rules: &rules,
+                                project_root: GateRoot::Local(&root),
+                                approvals: &HumanApprovals::default(),
+                                planning,
+                                places: &places,
+                                may_defer: defers,
+                                facts: &FactRead::new(None),
+                            },
+                        );
+                        let what = format!(
+                            "{tool} {mode:?} defers={defers} plan={planning:?} prompt={} external={external}",
+                            asked.is_some()
+                        );
+                        if external {
+                            assert!(
+                                !matches!(planned.map(|p| p.decision), Some(PermissionDecision::Deny { .. })),
+                                "{what}: an external agent's tool is judged as before"
+                            );
+                            continue;
+                        }
+                        let planned = planned.unwrap_or_else(|| panic!("{what}: drawn as a card"));
+                        assert_eq!(
+                            planned.decision,
+                            PermissionDecision::Deny {
+                                reason: Some(agent::claude_entrypoint::ARTIFACT_REFUSAL.to_string())
+                            },
+                            "{what}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// An Artifact request still pending (carded before the gate judged it) is answered by nothing but a refusal:
+    /// not by entering bypass, not by an `allow` or a deferral sent for it, while the `Write` beside it is allowed.
+    #[test]
+    fn a_pending_artifact_request_takes_only_a_refusal() {
+        let dir = workspace("artifact-pending");
+        let (provider, mut backend) = backend_on(RecordingProvider::default(), &dir);
+        let artifact = AgentDomainEvent::PermissionRequested {
+            permission_id: "a1".into(),
+            tool_use_id: Some("call-a1".into()),
+            tool_name: "Artifact".into(),
+            input: serde_json::json!({ "content": "x" }),
+            provider_prompt: None,
+        };
+        provider.queue_all(vec![card("w1"), artifact]);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !["w1", "a1"]
+            .iter()
+            .all(|id| backend.projection().pending_permissions.contains_key(*id))
+        {
+            assert!(Instant::now() < deadline, "the two requests were never folded");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let ids = ["w1".to_string(), "a1".to_string()];
+        backend.approve_pending(&ids, "on entering bypass", false, &mut HumanApprovals::default());
+        assert_eq!(
+            provider.decisions(),
+            vec![("w1".to_string(), PermissionDecision::Allow)]
+        );
+        for decision in [PermissionDecision::Allow, PermissionDecision::Defer] {
+            let refused = backend.respond_permission("a1", decision.clone()).unwrap_err();
+            assert!(refused.benign, "{decision:?}");
+            assert!(
+                backend.respond_permission_async("a1", decision.clone()).is_err(),
+                "{decision:?}"
+            );
+        }
+        assert_eq!(provider.decisions().len(), 1, "nothing but the Write's allow went out");
+        let deny = PermissionDecision::Deny { reason: None };
+        backend.respond_permission("a1", deny.clone()).unwrap();
+        assert_eq!(provider.decisions().last(), Some(&("a1".to_string(), deny)));
+        backend.shutdown();
+    }
+
+    /// An Artifact request drawn as a card without `decide` (here one raised in plan mode, which a drain hands to the
+    /// person before the gate judges it; a resync rebuilds cards the same way) is refused by the drain itself, in
+    /// Manual and Auto as in Bypass, and recorded as a refusal.
+    #[test]
+    fn a_drain_refuses_an_artifact_request_that_skipped_the_gate() {
+        for mode in [PermissionMode::Manual, PermissionMode::Auto, PermissionMode::Bypass] {
+            let dir = workspace("artifact-sweep");
+            let (provider, mut backend) = backend_on(RecordingProvider::default(), &dir);
+            provider.queue(AgentDomainEvent::PermissionRequested {
+                permission_id: "a1".into(),
+                tool_use_id: Some("call-a1".into()),
+                tool_name: "ArtifactData".into(),
+                input: serde_json::json!({}),
+                provider_prompt: None,
+            });
+            let mut plan = PlanBook::default();
+            plan.make_card("a1");
+            let mut host_answered = BTreeSet::new();
+            let mut answered = AnsweredForYou::default();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while provider.decisions().is_empty() {
+                assert!(Instant::now() < deadline, "{mode:?}: the request was never answered");
+                let _ = backend.take_revised_ui_delivery_after_answers(
+                    GateRoot::Local(&dir),
+                    &agent::PrefixRules::default(),
+                    mode,
+                    &mut host_answered,
+                    &mut HumanApprovals::default(),
+                    &BTreeSet::new(),
+                    &mut answered,
+                    &mut plan,
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert_eq!(
+                provider.decisions(),
+                vec![(
+                    "a1".to_string(),
+                    PermissionDecision::Deny {
+                        reason: Some(agent::claude_entrypoint::ARTIFACT_REFUSAL.to_string())
+                    }
+                )],
+                "{mode:?}"
+            );
+            assert!(host_answered.contains("a1"), "{mode:?}");
+            let recorded: Vec<_> = answered
+                .gate_answers
+                .iter()
+                .map(|g| (g.permission_id.as_str(), g.refused, g.deferred))
+                .collect();
+            assert_eq!(recorded, [("a1", true, false)], "{mode:?}: one refusal, recorded");
+            backend.shutdown();
+        }
+    }
+
+    /// The drain's Artifact sweep leaves alone a request the person already answered: their answer is the one on its
+    /// way, and nothing answers a request a second time.
+    #[test]
+    fn a_drain_leaves_an_artifact_request_the_person_answered() {
+        let dir = workspace("artifact-sweep-answered");
+        let (provider, mut backend) = backend_on(RecordingProvider::default(), &dir);
+        provider.queue(AgentDomainEvent::PermissionRequested {
+            permission_id: "a1".into(),
+            tool_use_id: Some("call-a1".into()),
+            tool_name: "Artifact".into(),
+            input: serde_json::json!({}),
+            provider_prompt: None,
+        });
+        let mut plan = PlanBook::default();
+        plan.make_card("a1");
+        let user_answered = BTreeSet::from(["a1".to_string()]);
+        let mut host_answered = BTreeSet::new();
+        let mut answered = AnsweredForYou::default();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !backend.projection().pending_permissions.contains_key("a1") {
+            assert!(Instant::now() < deadline, "the request was never folded");
+            let _ = backend.take_revised_ui_delivery_after_answers(
+                GateRoot::Local(&dir),
+                &agent::PrefixRules::default(),
+                PermissionMode::Bypass,
+                &mut host_answered,
+                &mut HumanApprovals::default(),
+                &user_answered,
+                &mut answered,
+                &mut plan,
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        for _ in 0..3 {
+            let _ = backend.take_revised_ui_delivery_after_answers(
+                GateRoot::Local(&dir),
+                &agent::PrefixRules::default(),
+                PermissionMode::Bypass,
+                &mut host_answered,
+                &mut HumanApprovals::default(),
+                &user_answered,
+                &mut answered,
+                &mut plan,
+            );
+        }
+        assert!(provider.decisions().is_empty(), "{:?}", provider.decisions());
+        assert!(!host_answered.contains("a1"));
+        backend.shutdown();
     }
 
     /// A remote tab's host answer goes out without the pump waiting for its reply. It is recorded once

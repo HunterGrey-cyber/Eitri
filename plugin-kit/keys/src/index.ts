@@ -56,7 +56,7 @@ export type InstallOptions = {
   rows: Row[];
   run(action: string, ev: KeyboardEvent): boolean;
   targets?: () => HintTarget[];
-  initial?: { timeoutlen: number; hasKeys: boolean; prefix?: string | null; settings?: unknown };
+  initial?: { timeoutlen: number; hasKeys?: boolean; prefix?: string | null; settings?: unknown };
   labels?: KitLabels;
   /** What `/` searches: the root's rendered text (default `document.body`), less the elements `exclude` matches.
    *  Visual mode and `motion` keep to the same text: what `exclude` matches is passed as an image is. */

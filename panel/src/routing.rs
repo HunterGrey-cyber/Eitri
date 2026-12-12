@@ -880,6 +880,68 @@ mod tests {
         shut_down_every_tab(&handle);
     }
 
+    /// A terminal continues only a Claude session (`claude --resume`): a Codex tab's handoff is refused and the tab
+    /// keeps its session, never closed for a command that could not reopen it.
+    #[test]
+    fn a_codex_tab_terminal_handoff_is_refused_without_closing_the_session() {
+        let (handle, page, _host) = handle_with_recording_page();
+        handle.state.borrow_mut().project_dir = scratch_under_target("codex-handoff").join("project");
+        let dir = handle.state.borrow().project_dir.clone();
+        std::fs::create_dir_all(&dir).unwrap();
+        let provider = std::sync::Arc::new(RecordingProvider::default());
+        let conversation =
+            agent::AgentConversation::create(provider.clone(), &dir, agent::setting_sources::ProjectTrust::Untrusted)
+                .unwrap();
+        let tab = {
+            let mut state = handle.state.borrow_mut();
+            let tab = state.tabs.open(AgentId::Codex);
+            state
+                .tabs
+                .get_mut(tab)
+                .unwrap()
+                .set_backend(TabBackend::Live(AgentBackend::Conversation {
+                    agent: AgentId::Codex,
+                    conversation: Box::new(conversation),
+                }));
+            tab
+        };
+        provider.open_session("019a0000-0000-7000-8000-000000000001", &dir);
+        tick_handle_until(&handle, "the codex session opened", || {
+            handle
+                .state
+                .borrow()
+                .tabs
+                .get(tab)
+                .unwrap()
+                .provider_session_id()
+                .is_some()
+        });
+        clear(&[&page]);
+        handle.page_message(
+            ViewId::BASE,
+            &serde_json::json!({
+                "type": "handoff_to_terminal", "request_id": "codex-handoff", "tab": tab.0
+            })
+            .to_string(),
+        );
+        let payloads = page.sent.borrow();
+        assert!(
+            matches!(result_for(&payloads, "codex-handoff"), Some(Err(_))),
+            "{:?}",
+            result_for(&payloads, "codex-handoff")
+        );
+        assert!(!payloads
+            .iter()
+            .any(|p| kind_of(p) == "handoff" || p.contains("claude --resume")));
+        let state = handle.state.borrow();
+        let t = state.tabs.get(tab).unwrap();
+        assert!(t.live().is_some(), "the session stays open");
+        assert!(t.pending_handoff.is_none());
+        drop(state);
+        drop(payloads);
+        shut_down_every_tab(&handle);
+    }
+
     /// `agent.thinking` reaches the page: at once to a page already listening, and again on every
     /// `ready`, so a reloaded document shows thinking the way the first one did.
     #[test]

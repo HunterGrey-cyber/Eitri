@@ -146,6 +146,21 @@ pub fn parse_user_settings(value: Option<&str>) -> Result<bool, String> {
     crate::config_switch::parse_switch(USER_SETTINGS_KEY, value, true)
 }
 
+/// The `init.lua` key: `eitri.config.set("agent.claude_entrypoint", "eitri" | "sdk")`.
+pub const CLAUDE_ENTRYPOINT_KEY: &str = "agent.claude_entrypoint";
+
+/// The value of [`CLAUDE_ENTRYPOINT_KEY`] as `init.lua` left it: unset or `"eitri"` names the Claude CLI
+/// under a panel tab `eitri`; `"sdk"` leaves the SDK's own name. A name the launching environment already
+/// gives the CLI wins over both (`agent::claude_entrypoint`). Anything else is an error naming the key.
+pub fn parse_claude_entrypoint(value: Option<&str>) -> Result<agent::claude_entrypoint::ClaudeEntrypoint, String> {
+    use agent::claude_entrypoint::ClaudeEntrypoint;
+    let Some(raw) = value else {
+        return Ok(ClaudeEntrypoint::Eitri);
+    };
+    ClaudeEntrypoint::parse(raw)
+        .ok_or_else(|| format!("eitri.config.set(\"{CLAUDE_ENTRYPOINT_KEY}\", {raw:?}): must be \"eitri\" or \"sdk\""))
+}
+
 /// The `init.lua` key: `eitri.config.set("agent.editor.follow", true | false)`.
 pub const EDITOR_FOLLOW_KEY: &str = "agent.editor.follow";
 
@@ -709,6 +724,21 @@ mod tests {
             assert!(
                 err.contains("agent.default_mode") && err.contains(&format!("{bad:?}")),
                 "{err}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_claude_entrypoint_key_reads_two_words_and_refuses_others() {
+        use agent::claude_entrypoint::ClaudeEntrypoint;
+        assert_eq!(parse_claude_entrypoint(None), Ok(ClaudeEntrypoint::Eitri));
+        assert_eq!(parse_claude_entrypoint(Some("eitri")), Ok(ClaudeEntrypoint::Eitri));
+        assert_eq!(parse_claude_entrypoint(Some(" sdk ")), Ok(ClaudeEntrypoint::Sdk));
+        for bad in ["", "off", "false", "true", "sdk-ts", "cli", "Eitri", "my-name"] {
+            let err = parse_claude_entrypoint(Some(bad)).unwrap_err();
+            assert!(
+                err.contains(CLAUDE_ENTRYPOINT_KEY) && err.contains(&format!("{bad:?}")),
+                "{bad:?}: {err}"
             );
         }
     }

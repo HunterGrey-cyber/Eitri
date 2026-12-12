@@ -1097,13 +1097,13 @@ fn handed_back_is_never_refused_while_a_question_is_up() -> Result<(), String> {
     case.assert_back(&before, false)
 }
 
-fn a_shell_chunk_the_table_refuses_never_reaches_the_taken_over_nvim() -> Result<(), String> {
+fn the_window_offers_no_tutor_in_the_taken_over_nvim() -> Result<(), String> {
     let mut case = Case::new("chunk");
     case.open_and_wait()?;
     case.wait_for_line("[takeover] the window's editor shows")?;
-    // The window installs `:EitriTutor` in each editor session it sees, through the chunk the table refuses: the
-    // editor's check answers it at once, and the person's nvim never runs it.
-    case.wait_for_line("[tutor] :EitriTutor could not be installed")?;
+    // The window's tutor sees the attached editor and sends nothing, saying so; were its chunk sent anyway, the
+    // editor's chunk check would refuse it (the pane's own tests hold that), so the person's nvim never runs it.
+    case.wait_for_line("[tutor] :EitriTutor is not offered in a taken-over nvim")?;
     if case.lua("return vim.fn.exists(':EitriTutor')").as_u64() != Some(0) {
         return Err("the tutor's install ran in the person's nvim".into());
     }
@@ -1191,8 +1191,8 @@ fn main() {
             handed_back_is_never_refused_while_a_question_is_up,
         ),
         (
-            "a_shell_chunk_the_table_refuses_never_reaches_the_taken_over_nvim",
-            a_shell_chunk_the_table_refuses_never_reaches_the_taken_over_nvim,
+            "the_window_offers_no_tutor_in_the_taken_over_nvim",
+            the_window_offers_no_tutor_in_the_taken_over_nvim,
         ),
         (
             "restart_in_eitri_logs_the_new_address",

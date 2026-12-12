@@ -692,6 +692,8 @@ pub(super) fn close_tab_as(
                 }
                 // Its question goes with it: a record still being written for it starts nothing.
                 state.trust.forget_tab(tab);
+                // So does what the remote questions kept about it, however it was closed.
+                state.remote_prompts.forget_tab(tab);
                 editor_glue::tab_gone(state, tab);
             }
         }

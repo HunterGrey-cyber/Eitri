@@ -2230,14 +2230,14 @@ fn connect_render(area: &GLArea, state: &Rc<RefCell<State>>) {
 fn connect_pointer(area: &GLArea, state: &Rc<RefCell<State>>, im: &IMMulticontext) {
     let focus_click = GestureClick::new();
     focus_click.set_button(0);
-    {
-        let target = area.clone();
-        focus_click.connect_pressed(move |_, _, _, _| {
+    // The gestures belong to the area: each callback takes the area from its gesture, so none holds it strongly.
+    focus_click.connect_pressed(|gesture, _, _, _| {
+        if let Some(target) = gesture.widget() {
             if !target.has_focus() {
                 target.grab_focus();
             }
-        });
-    }
+        }
+    });
     area.add_controller(focus_click);
 
     let select_click = GestureClick::new();
@@ -2336,14 +2336,15 @@ fn connect_pointer(area: &GLArea, state: &Rc<RefCell<State>>, im: &IMMulticontex
     middle_click.set_button(BUTTON_MIDDLE);
     {
         let state = state.clone();
-        let area = area.clone();
         let im = im.clone();
         middle_click.connect_pressed(move |gesture, _, _, _| {
             let modes = state.borrow().routing_modes();
             if pointer::route(shift_held(gesture), modes) == pointer::PointerRoute::Program {
                 return; // the widened drag gesture above reports this press instead.
             }
-            paste_primary(&state, &area, &im);
+            if let Some(area) = gesture.widget().and_downcast::<GLArea>() {
+                paste_primary(&state, &area, &im);
+            }
         });
     }
     area.add_controller(middle_click);
@@ -2917,6 +2918,44 @@ fn paste_from(
 mod tests {
     use super::*;
     use gtk4::gdk::ScrollUnit;
+
+    /// The click gestures belong to the area, so a callback holding a strong reference to the area would keep the
+    /// area, its gestures and the pane's state alive after the pane is discarded. Fails if a callback wired by one of
+    /// the pane's `connect_*` functions captures a strong clone of the area instead of taking it from its gesture or
+    /// signal, or downgrading it.
+    #[test]
+    fn pointer_callbacks_take_the_area_from_their_gesture_without_capturing_it() {
+        use eitri_core::source_scan::{code_only, functions, read_required};
+        let source = read_required("shell/src/terminal/pane.rs");
+        let code = code_only(&source.text);
+        let connects = [
+            "connect_visibility",
+            "connect_resize",
+            "connect_scale_change",
+            "connect_render",
+            "connect_pointer",
+            "connect_pointer_motion",
+            "connect_scroll",
+            "connect_keyboard",
+            "connect_ime",
+        ];
+        for name in connects {
+            let found = functions(&code, name);
+            assert_eq!(found.len(), 1, "{name}");
+            let flat: String = found[0].split_whitespace().collect();
+            for strong in ["area.clone()", "area.to_owned()", "clone!("] {
+                assert!(
+                    !flat.contains(strong),
+                    "{name} captures the area's strong reference ({strong})"
+                );
+            }
+        }
+        let pointer: String = functions(&code, "connect_pointer")[0].split_whitespace().collect();
+        assert!(
+            pointer.matches("gesture.widget()").count() >= 2,
+            "the focus and middle clicks take it from the gesture"
+        );
+    }
 
     #[test]
     fn a_reconnect_cancels_a_paste_and_every_key_parked_behind_it() {

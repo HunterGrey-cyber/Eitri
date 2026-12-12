@@ -133,7 +133,7 @@ impl Keymap {
                 Action::Module(id) if id.kind() == ModuleKind::LuaWebview => title(id),
                 action => action.short_label().to_string(),
             };
-            if binding.repeatable {
+            if binding.repeatable && binding.action.opens_repeat_window() {
                 label.push_str(" (repeats)");
             }
             if binding.source == Source::Tmux {

@@ -955,11 +955,16 @@ mod tests {
     /// -- the pid is "not known", and the caller says so instead of guessing.
     #[test]
     fn a_direct_child_that_is_not_nvim_is_never_killed() {
+        use std::os::unix::process::CommandExt;
         let _serial = SPAWNING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let before = direct_children();
-        // Two commands, so the shell forks `sleep` instead of exec'ing it and stays itself.
+        // Two commands, so the shell forks `sleep` instead of exec'ing it and stays itself. In a group of its own,
+        // ended whole below: killing the shell alone would leave its `sleep` holding the suite's output for 30 s.
         let mut other = Command::new("sh")
             .args(["-c", "sleep 30; :", "--embed"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0)
             .spawn()
             .expect("sh");
         exec_seen(other.id());
@@ -967,7 +972,8 @@ mod tests {
         let watched = process.nvim_pid();
         let ended = end(&process, Instant::now(), QUICK, &mut || {});
         let alive = running(other.id());
-        let _ = other.kill();
+        // SAFETY: signals the group this test started; it is not reaped yet, so its number names nothing else.
+        unsafe { libc::kill(-(other.id() as libc::pid_t), libc::SIGKILL) };
         let _ = other.wait();
         assert_eq!(watched, None, "no process is known to be nvim");
         assert_eq!(ended, Ended::Unknown, "nothing is signalled");

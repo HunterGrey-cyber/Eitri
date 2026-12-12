@@ -47,8 +47,12 @@ use super::git::{self, GitError};
 /// and no encoding conversion, for every path.
 pub const ATTRIBUTES: &str = "* -text -filter -ident -working-tree-encoding\n";
 
-/// How long a blob read, a lock wait outside a snapshot, or opening the store may take.
+/// How long a blob read, a lock wait outside a snapshot, or opening the store may take. In this crate's own tests
+/// it only guards against a hang, as [`SNAPSHOT_TIMEOUT`] does there, for the same reason.
+#[cfg(not(test))]
 pub const READ_TIMEOUT: Duration = Duration::from_secs(10);
+#[cfg(test)]
+pub const READ_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Larger ignored-path lists leave deletion unavailable, without losing the snapshot's view.
 const MAX_IGNORED_BYTES: usize = 4 * 1024 * 1024;
@@ -117,12 +121,20 @@ pub struct Limits {
     pub timeout: Duration,
 }
 
+/// The whole snapshot's limit. In this crate's own tests it only guards against a hang: the suite takes many
+/// snapshots at once, each a few git processes, and on a machine with few cores one can pass 10 s; a test that needs
+/// the limit to run out sets its own [`Limits`] or makes the snapshot fail with a hook.
+#[cfg(not(test))]
+const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(10);
+#[cfg(test)]
+const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(120);
+
 impl Default for Limits {
     fn default() -> Self {
         Limits {
             max_file_bytes: 8 * 1024 * 1024,
             max_files: 20_000,
-            timeout: Duration::from_secs(10),
+            timeout: SNAPSHOT_TIMEOUT,
         }
     }
 }
@@ -960,6 +972,41 @@ impl Shadow {
         }
     }
 
+    /// Which of `paths` (relative to the work tree) the shadow's own rules ignore now: its copy of
+    /// the project's `info/exclude`, the resolved global excludes file and the `.gitignore` files
+    /// on disk, one `check-ignore --no-index` for the lot. `top` magic keeps a name that starts
+    /// with a colon from being read as pathspec magic; git echoes each ignored name with it.
+    pub(super) fn ignored_now(&self, paths: &[&Path], deadline: Instant) -> Result<BTreeSet<PathBuf>, ShadowError> {
+        const TOP: &[u8] = b":(top)";
+        if paths.is_empty() {
+            return Ok(BTreeSet::new());
+        }
+        let mut input = Vec::new();
+        for path in paths {
+            input.extend_from_slice(TOP);
+            input.extend_from_slice(path.as_os_str().as_bytes());
+            input.push(0);
+        }
+        let mut cmd = self.git(None);
+        cmd.args(["check-ignore", "--no-index", "--stdin", "-z"]);
+        let output = git::run_with_input(cmd, Some(&input), remaining(deadline)?)?;
+        match output.status.code() {
+            // Nothing named is ignored.
+            Some(1) => return Ok(BTreeSet::new()),
+            Some(0) => {}
+            _ => {
+                GitError::check("check-ignore", output)?;
+                return Ok(BTreeSet::new());
+            }
+        }
+        Ok(output
+            .stdout
+            .split(|&b| b == 0)
+            .filter_map(|name| name.strip_prefix(TOP))
+            .map(|name| PathBuf::from(OsStr::from_bytes(name)))
+            .collect())
+    }
+
     /// Only a tree proves that an ancestor was a directory, rather than a link or gitlink.
     pub(super) fn tree_contains(&self, commit: &str, path: &Path) -> Result<bool, ShadowError> {
         let mut spec = OsString::from(":(top,literal)");
@@ -970,6 +1017,30 @@ impl Shadow {
             .run_ok("ls-tree", cmd, None, Instant::now() + READ_TIMEOUT)?
             .stdout
             .starts_with(b"040000 "))
+    }
+
+    /// Which of `paths` (relative to the work tree) `commit` holds an entry for, of any kind: one `ls-tree`.
+    pub(super) fn present_in(&self, commit: &str, paths: &[&Path]) -> Result<BTreeSet<PathBuf>, ShadowError> {
+        if !is_hex_id(commit) {
+            return Err(ShadowError::NoSuchCommit(commit.to_owned()));
+        }
+        if paths.is_empty() {
+            return Ok(BTreeSet::new());
+        }
+        let mut cmd = self.git(None);
+        cmd.args(["ls-tree", "-z", "--name-only", "--full-name", commit, "--"]);
+        for path in paths {
+            let mut spec = OsString::from(":(top,literal)");
+            spec.push(path);
+            cmd.arg(spec);
+        }
+        let output = self.run_ok("ls-tree", cmd, None, Instant::now() + READ_TIMEOUT)?;
+        Ok(output
+            .stdout
+            .split(|&b| b == 0)
+            .filter(|name| !name.is_empty())
+            .map(|name| PathBuf::from(OsStr::from_bytes(name)))
+            .collect())
     }
 
     /// The project's `info/exclude`, when the work tree is the top of a git work tree.

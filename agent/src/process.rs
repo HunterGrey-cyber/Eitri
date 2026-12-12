@@ -142,10 +142,11 @@ pub const CONSERVATIVE_DISALLOWED_TOOLS: &[&str] = &["Bash", "Write", "Edit", "N
 /// outside the tree -- is a card a human answers. Removing `Bash` also removed the thing phase 3's
 /// prefix rules (`crate::permission_rules`) and the card's "always allow" exist to answer, which the
 /// phase-3 sandbox pass found. So both lists are empty now and what separates the modes is only
-/// the gate: `Auto` installs it, `Bypass` does not. On the sidecar an empty list is sent as
-/// `unrestricted`; Verdandi's `CONSERVATIVE_BYPASS_DENY` floor applies only under `bypass` and its
-/// hook is installed for every other mode, so `Auto` keeps its gate (checked in Verdandi's source,
-/// `usesDefaultBypassDeny` and `createSession`).
+/// the gate: `Auto` installs it, `Bypass` does not. This list stays empty; the sidecar path adds
+/// only the CLI's `Artifact` tools to its own request (`crate::claude_entrypoint::SIDECAR_DENIED_TOOLS`),
+/// which Eitri has no view for. Verdandi's `CONSERVATIVE_BYPASS_DENY` floor applies only under `bypass`
+/// with an empty list, and its hook is installed for every other mode, so `Auto` keeps its gate (checked
+/// in Verdandi's source, `usesDefaultBypassDeny` and `createSession`).
 ///
 /// This is best-effort in both modes and was documented as such from the start -- no single
 /// permission flag reliably blocks all tool use. It is the second line; the hook is the first.
@@ -156,8 +157,8 @@ pub const CONSERVATIVE_DISALLOWED_TOOLS: &[&str] = &["Bash", "Write", "Edit", "N
 pub fn disallowed_tools() -> &'static [&'static str] {
     // Empty, not `CONSERVATIVE_DISALLOWED_TOOLS`. The hook gates every tool (matcher `*`), so an edit
     // or a shell command reaches the policy, and through it the user as a card when it needs one
-    // (so Auto matches Claude Code's own default) -- or, in bypass, Eitri's own `allow`. On the sidecar path
-    // an empty list is sent as `unrestricted` (see `providers::claude_sidecar::build_create_request`).
+    // (so Auto matches Claude Code's own default) -- or, in bypass, Eitri's own `allow`. The sidecar path
+    // sends this list plus the `Artifact` tools (see `providers::claude_sidecar::build_create_request`).
     // The constant itself is untouched: it is still the floor Verdandi injects for a caller that says
     // nothing, and it is still hand-copied there as `CONSERVATIVE_BYPASS_DENY`.
     &[]
@@ -1247,8 +1248,8 @@ mod deny_list_tests {
             );
         }
         // Empty, and that is the whole list: an empty list is what makes the legacy spawn omit
-        // `--disallowedTools` and the sidecar request state `unrestricted`, without which Verdandi
-        // re-applies its own identical floor.
+        // `--disallowedTools`. The sidecar request adds only the `Artifact` tools to it, and Verdandi's
+        // own floor stays off because every session is INTERACTIVE, never `bypass`.
         assert!(
             list.is_empty(),
             "every session denies nothing; the gate is the boundary"

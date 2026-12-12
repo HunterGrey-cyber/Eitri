@@ -1,5 +1,5 @@
 [English](migrate-from-tmux.md) | 简体中文
-<!-- translated-from: migrate-from-tmux.md sha256=2f9876799c2fe2ea62027074e0e5b66591446ecea04255c6f15d54a74db54c34 -->
+<!-- translated-from: migrate-from-tmux.md sha256=26e64017c2280c13bc28ca3676617de57d206d3986f8a964f5b662a9333d70b6 -->
 
 # 从 tmux 迁过来
 
@@ -71,7 +71,7 @@ Using your tmux keys from ~/.tmux.conf: prefix Ctrl+a, 8 keys (18 skipped). Ctrl
 能接过来的：
 
 - `set -g prefix C-a`（任何 Ctrl 或 Alt 组合键，或者功能键都行），以及绑定到 `send-prefix` 的键。
-- `bind -r`：半秒之内不用再按前缀就能重复按，和 tmux 一样。
+- `bind -r`：半秒之内不用再按前缀就能重复按，和 tmux 一样。放大（`resize-pane -Z`）例外：不管带不带 `-r`，放大之后按的键都交给被放大的模块。
 - `split-window -h` 和 `-v`。按下后还会等一个模块键，比如你的分屏键是 `|`，那么 `<prefix> |` 再按 `t` 就开一个终端。带 `-c "#{pane_current_path}"` 时，新 shell 从被分屏的那个终端所在的目录启动。`-l 30%` 这样的尺寸不生效：新模块仍然占一半，这个绑定会列在 "Imported from tmux with changes" 里。带 `-b`（放在当前窗格前面）或 `-f`（占满整个窗口）的绑定会被跳过。每个选项的处理方式见[你的 tmux 键位](keys.zh-CN.md#your-tmux-keys)。
 - `select-pane -L/-R/-U/-D`、`-l`、`-m` 和 `-M`；`last-pane`；带方向和格数的 `resize-pane`，以及 `-Z`（放大）；`swap-pane -U/-D`；`rotate-window`；`select-layout` 的 `even-horizontal`、`even-vertical`、`main-horizontal`、`main-vertical`、`tiled` 和 `-E`；`next-layout`；`display-panes`；`kill-pane`。
 - `new-window`、`next-window`、`previous-window`、`last-window`、`kill-window` 和改名用的 `rename-window` 提示框，操作的都是标签页。`new-window` 新开一个标签页，提示里也会这么说。`break-pane` 把这个标签页拆出来，放进一个单独的聊天视图。

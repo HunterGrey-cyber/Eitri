@@ -482,6 +482,7 @@ fn review_envelopes_serialize_exactly() {
                 binary: false,
                 too_large: false,
                 nested: false,
+                ignored: false,
             },
             OverviewFile {
                 path: "a.png".into(),
@@ -491,6 +492,7 @@ fn review_envelopes_serialize_exactly() {
                 binary: true,
                 too_large: true,
                 nested: true,
+                ignored: true,
             },
             OverviewFile {
                 path: "Cargo.lock".into(),
@@ -500,6 +502,7 @@ fn review_envelopes_serialize_exactly() {
                 binary: false,
                 too_large: false,
                 nested: false,
+                ignored: false,
             },
         ],
         compared: true,
@@ -524,11 +527,11 @@ fn review_envelopes_serialize_exactly() {
             ],
             "files": [
                 {"path": "core/src/x.rs", "added": 41, "removed": 6, "origin": "agent", "binary": false,
-                 "tooLarge": false, "nested": false},
+                 "tooLarge": false, "nested": false, "ignored": false},
                 {"path": "a.png", "added": 0, "removed": 0, "origin": "agent_only", "binary": true,
-                 "tooLarge": true, "nested": true},
+                 "tooLarge": true, "nested": true, "ignored": true},
                 {"path": "Cargo.lock", "added": 2, "removed": 1, "origin": "workspace", "binary": false,
-                 "tooLarge": false, "nested": false},
+                 "tooLarge": false, "nested": false, "ignored": false},
             ],
             "compared": true,
             "pendingNoResult": 2,

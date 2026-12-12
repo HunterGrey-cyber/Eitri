@@ -14,8 +14,64 @@ use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{EventControllerMotion, EventControllerScroll, GLArea, GestureClick};
 
+use neovide::bridge::{send_ui, SerialCommand};
+use neovide::live_harness::LiveHarness;
+
 use crate::gl_interop::{current_content_region, pixel_to_grid_pos};
 use crate::LiveState;
+
+/// The grid every pointer RPC names, with the cell in screen coordinates: 0, "find the window under this cell".
+///
+/// From 0.12 nvim resolves a grid-0 cell to the topmost window there, floats included (Neovide's own window relies on
+/// the same when it sees such an nvim). On grid 1 nvim walks only the split layout: a click on a float laid over a
+/// split, such as a sidebar file explorer's list, lands in the split under it, the wheel scrolls that split, and a drag
+/// in a window right of the screen's first column ends that many columns right of the pointer. nvim 0.11 under
+/// multigrid resolves a grid-0 click as it does grid 1, so there a click on such a float still lands in the split; the
+/// harness exposes no window regions to hit-test it here instead.
+pub const POINTER_GRID: u64 = 0;
+
+/// Sends a button press or release at screen cell `grid_pos` (col, row) on [`POINTER_GRID`].
+pub fn send_mouse_button(
+    harness: &LiveHarness,
+    button: &str,
+    pressed: bool,
+    grid_pos: (u32, u32),
+    modifier_string: &str,
+) {
+    let action = if pressed { "press" } else { "release" };
+    send_ui(
+        SerialCommand::MouseButton {
+            button: button.to_string(),
+            action: action.to_string(),
+            grid_id: POINTER_GRID,
+            position: grid_pos,
+            modifier_string: modifier_string.to_string(),
+        },
+        &harness.neovim_handler(),
+    );
+}
+
+/// Sends a drag with `button` held to screen cell `grid_pos` (col, row) on [`POINTER_GRID`].
+pub fn send_mouse_drag(harness: &LiveHarness, button: &str, grid_pos: (u32, u32), modifier_string: &str) {
+    send_ui(
+        SerialCommand::Drag {
+            button: button.to_string(),
+            grid_id: POINTER_GRID,
+            position: grid_pos,
+            modifier_string: modifier_string.to_string(),
+        },
+        &harness.neovim_handler(),
+    );
+}
+
+/// Sends one wheel step (`"up"`, `"down"`, `"left"` or `"right"`) at screen cell `grid_pos` (col, row) on
+/// [`POINTER_GRID`].
+pub fn send_mouse_scroll(harness: &LiveHarness, direction: &str, grid_pos: (u32, u32), modifier_string: &str) {
+    send_ui(
+        SerialCommand::scroll(direction, POINTER_GRID, grid_pos, 1, modifier_string.to_string()),
+        &harness.neovim_handler(),
+    );
+}
 
 /// nvim's own button-text notation for a GDK button number, mirroring the reference
 /// `neovide::window::mouse_manager::mouse_button_to_button_text`'s winit-`MouseButton`-keyed
@@ -67,8 +123,8 @@ pub(crate) fn format_modifier_string(state: ModifierType) -> String {
 /// what tells the `EventControllerMotion` handler below whether a `Drag` RPC should be sent at
 /// all (only while some button is down); its `last_grid_pos` is what lets that handler dedupe on
 /// the grid cell actually changing, the same `has_moved` check
-/// `MouseManager::handle_pointer_motion` does internally -- see `LiveHarness::send_mouse_drag`'s
-/// own doc for why that dedup has to live in the caller here rather than the harness.
+/// `MouseManager::handle_pointer_motion` does internally; [`send_mouse_drag`] sends on every call, so the dedup lives
+/// in the caller.
 #[derive(Clone, Copy)]
 pub(crate) struct DragState {
     button: &'static str,
@@ -80,7 +136,7 @@ pub(crate) struct DragState {
 /// equivalent wiring is in `NeovideEditorPane::new`, `lib.rs`). `pressed` selects which one this
 /// call is for.
 ///
-/// On press: forwards a `MouseButton{action: "press"}` via `LiveHarness::send_mouse_button`, then
+/// On press: forwards a `MouseButton{action: "press"}` via [`send_mouse_button`], then
 /// arms `session.active_drag` so the motion handler below starts sending `Drag` RPCs while this
 /// button stays held (mirroring `MouseManager::send_nvim_mouse_button`'s own `self.drag_details =
 /// Some(..)` on press). On release: forwards `MouseButton{action: "release"}` at whichever grid
@@ -153,9 +209,7 @@ pub(crate) fn handle_mouse_button(
         position_from_event
     };
 
-    session
-        .harness
-        .send_mouse_button(button, pressed, grid_pos, &modifier_string);
+    send_mouse_button(&session.harness, button, pressed, grid_pos, &modifier_string);
     session.active_drag.set(if pressed {
         Some(DragState {
             button,
@@ -168,7 +222,7 @@ pub(crate) fn handle_mouse_button(
 }
 
 /// `EventControllerMotion`'s `motion` handler -- sends a `Drag` RPC via
-/// `LiveHarness::send_mouse_drag` only while `session.active_drag` is armed (some button held,
+/// [`send_mouse_drag`] only while `session.active_drag` is armed (some button held,
 /// set by `handle_mouse_button` above) and only when the computed grid cell actually differs from
 /// `active_drag`'s own `last_grid_pos`, mirroring `MouseManager::handle_pointer_motion`'s combined
 /// `drag_details.is_some()` + `has_moved` gate. A plain hover-move with no button held is not
@@ -210,7 +264,7 @@ pub(crate) fn handle_mouse_motion(
     }
 
     let modifier_string = format_modifier_string(controller.current_event_state());
-    session.harness.send_mouse_drag(drag.button, grid_pos, &modifier_string);
+    send_mouse_drag(&session.harness, drag.button, grid_pos, &modifier_string);
     session.active_drag.set(Some(DragState {
         button: drag.button,
         last_grid_pos: grid_pos,
@@ -218,10 +272,16 @@ pub(crate) fn handle_mouse_motion(
     // nvim's reply requests the frame.
 }
 
+/// A `ScrollUnit::Surface` delta (logical pixels) as a number of cells of `cell_px` device pixels: the delta is
+/// scaled to device pixels first, the same way `pixel_to_grid_pos` scales a pointer position.
+fn surface_delta_in_cells(delta_logical: f64, scale: f64, cell_px: f32) -> f32 {
+    delta_logical as f32 * scale.max(1.0) as f32 / cell_px
+}
+
 /// Handles `EventControllerScroll` deltas using the same accumulation as
 /// `MouseManager::handle_line_scroll` and `handle_pixel_scroll`. `controller.unit()`
 /// distinguishes wheel-notch units (`Wheel`) from device pixels (`Surface`). Surface
-/// deltas are divided by `grid_scale` before being added to `session.scroll_position`.
+/// deltas become cells through `surface_delta_in_cells` before being added to `session.scroll_position`.
 /// Changes in the floored position determine how many whole-line `Scroll` RPCs to send.
 ///
 /// Positive GDK deltas map to nvim's `"down"` and `"right"`. Synthetic virtual-pointer
@@ -248,13 +308,14 @@ pub(crate) fn handle_mouse_scroll(
     // A synthetic scroll sent through wlr-virtual-pointer with axis_source=Wheel arrived here
     // as `ScrollUnit::Surface`. A simulated notch of about 10 pixels then becomes less than half
     // a grid line, so several notches may be needed for one `Scroll` RPC.
-    // Surface deltas are in pixels and must be divided by `grid_scale` to obtain grid units.
-    // Whether a hardware wheel reports `Wheel` correctly here has not been confirmed.
+    // Surface deltas are in logical pixels and `grid_scale` is in device pixels, so they go through
+    // `surface_delta_in_cells`. Whether a hardware wheel reports `Wheel` correctly here has not been confirmed.
     let (mut amount_x, mut amount_y) = (dx as f32, dy as f32);
     if controller.unit() == ScrollUnit::Surface {
         let grid_scale = session.harness.grid_scale();
-        amount_x /= grid_scale.width();
-        amount_y /= grid_scale.height();
+        let scale = session.device_scale();
+        amount_x = surface_delta_in_cells(dx, scale, grid_scale.width());
+        amount_y = surface_delta_in_cells(dy, scale, grid_scale.height());
     }
 
     let content_region = current_content_region(session.fb_size.get(), session.harness.grid_scale());
@@ -287,7 +348,7 @@ pub(crate) fn handle_mouse_scroll(
     };
     if let Some(direction) = vertical_direction {
         for _ in 0..(new_floor_y - prev_floor_y).abs() {
-            session.harness.send_mouse_scroll(direction, grid_pos, &modifier_string);
+            send_mouse_scroll(&session.harness, direction, grid_pos, &modifier_string);
         }
     }
 
@@ -299,7 +360,7 @@ pub(crate) fn handle_mouse_scroll(
     };
     if let Some(direction) = horizontal_direction {
         for _ in 0..(new_floor_x - prev_floor_x).abs() {
-            session.harness.send_mouse_scroll(direction, grid_pos, &modifier_string);
+            send_mouse_scroll(&session.harness, direction, grid_pos, &modifier_string);
         }
     }
 
@@ -313,6 +374,18 @@ pub(crate) fn handle_mouse_scroll(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn surface_scroll_deltas_are_scaled_to_device_pixels_before_dividing_by_the_cell() {
+        // Scale 1: logical and device pixels agree.
+        assert_eq!(surface_delta_in_cells(20.0, 1.0, 40.0), 0.5);
+        // Scale 2: a 40-device-pixel row is 20 logical pixels, so 20 logical pixels is one row.
+        assert_eq!(surface_delta_in_cells(20.0, 2.0, 40.0), 1.0);
+        assert_eq!(surface_delta_in_cells(-10.0, 2.0, 40.0), -0.5);
+        // Fractional scale, and a scale below 1 (never reported) is treated as 1 as the pointer maths does.
+        assert_eq!(surface_delta_in_cells(32.0, 1.25, 40.0), 1.0);
+        assert_eq!(surface_delta_in_cells(20.0, 0.5, 40.0), 0.5);
+    }
 
     #[test]
     fn gdk_button_mapping_matches_x11_convention() {

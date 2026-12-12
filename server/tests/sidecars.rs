@@ -491,6 +491,7 @@ async fn helper_sidecar_env_equals_local_sidecar_env() {
         Some("example-account"),
         false,
         cli,
+        agent::claude_entrypoint::ClaudeEntrypoint::Sdk,
     );
     let mut local = Command::new("/bin/true");
     local.env_clear().envs(&captured);

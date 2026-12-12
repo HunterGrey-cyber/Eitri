@@ -37,13 +37,33 @@ pub fn minimal_environment() -> io::Result<Environment> {
     if code != 0 || result.is_null() {
         return Err(io::Error::other("cannot resolve daemon uid in passwd"));
     }
+    // SAFETY: `getpwuid_r` returned 0 with non-null `result`, so `entry` is initialized.
     let entry = unsafe { entry.assume_init() };
-    let value = |ptr| unsafe { OsString::from_vec(CStr::from_ptr(ptr).to_bytes().to_vec()) };
+    // SAFETY: `getpwuid_r` filled `entry` into `buffer`, which stays alive and unmutated for this call; each non-null
+    // `pw_*` field points at a NUL-terminated string within it (64 KiB, well under `isize::MAX`).
+    unsafe { passwd_environment(&entry) }
+}
+
+/// The login environment `entry` gives: its home, name and shell, and fixed defaults. A field passwd left null fails
+/// the lookup.
+///
+/// # Safety
+///
+/// Each non-null `pw_dir`, `pw_name` and `pw_shell` points at a NUL-terminated string that outlives the call.
+unsafe fn passwd_environment(entry: &libc::passwd) -> io::Result<Environment> {
+    let value = |ptr: *const libc::c_char| {
+        if ptr.is_null() {
+            return Err(io::Error::other("daemon uid's passwd entry lacks a field"));
+        }
+        // SAFETY: `ptr` is non-null, and the caller guarantees it points at a NUL-terminated string that outlives
+        // this borrow.
+        Ok(OsString::from_vec(unsafe { CStr::from_ptr(ptr) }.to_bytes().to_vec()))
+    };
     Ok(Environment::from([
-        ("HOME".into(), value(entry.pw_dir)),
-        ("USER".into(), value(entry.pw_name)),
-        ("LOGNAME".into(), value(entry.pw_name)),
-        ("SHELL".into(), value(entry.pw_shell)),
+        ("HOME".into(), value(entry.pw_dir)?),
+        ("USER".into(), value(entry.pw_name)?),
+        ("LOGNAME".into(), value(entry.pw_name)?),
+        ("SHELL".into(), value(entry.pw_shell)?),
         ("PATH".into(), "/usr/local/bin:/usr/bin:/bin".into()),
         ("LANG".into(), "C.UTF-8".into()),
     ]))
@@ -256,6 +276,31 @@ pub fn absolute_path(env: &mut Environment) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_passwd_entry_with_a_null_field_fails_the_lookup() {
+        let (dir, name, shell) = (c"/home/someone", c"someone", c"/bin/sh");
+        let entry = |null: Option<usize>| {
+            // SAFETY: `libc::passwd` is plain-old-data; all-zero is every pointer null.
+            let mut entry = unsafe { std::mem::zeroed::<libc::passwd>() };
+            let fields = [&mut entry.pw_dir, &mut entry.pw_name, &mut entry.pw_shell];
+            for (index, (field, text)) in fields.into_iter().zip([dir, name, shell]).enumerate() {
+                if null != Some(index) {
+                    *field = text.as_ptr().cast_mut();
+                }
+            }
+            entry
+        };
+        // SAFETY: every non-null field points at a NUL-terminated literal with a static lifetime.
+        let env = unsafe { passwd_environment(&entry(None)) }.unwrap();
+        assert_eq!(env[OsStr::new("HOME")], "/home/someone");
+        assert_eq!(env[OsStr::new("LOGNAME")], "someone");
+        assert_eq!(env[OsStr::new("SHELL")], "/bin/sh");
+        for null in 0..3 {
+            // SAFETY: as above.
+            assert!(unsafe { passwd_environment(&entry(Some(null))) }.is_err());
+        }
+    }
 
     #[tokio::test]
     async fn passwd_lookup_is_off_worker_and_inside_the_capture_deadline() {

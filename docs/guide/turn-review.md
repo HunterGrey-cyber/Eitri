@@ -38,8 +38,10 @@ those files are gathered in a folded group, `changed outside this tab's edits`, 
 signs say anything about attribution, and `?` means "not named", not "not the agent".
 
 Some files have no hunks to open, and their row says why: `binary`, `too large to snapshot` (a file over
-8 MiB is left out of the snapshots) or `nested repository, not reviewed` (a directory that is a git
-repository of its own). A patch longer than 2000 lines is not cut short: the row says it is too large, gives
+8 MiB is left out of the snapshots), `nested repository, not reviewed` (a directory that is a git
+repository of its own) or `ignored by git, not reviewed` (a file the agent edited in a directory your
+`.gitignore` or `.git/info/exclude` ignores, which the snapshots never hold). Those last two rows show no
+count, so they are not read as "nothing changed". A patch longer than 2000 lines is not cut short: the row says it is too large, gives
 the counts and offers `o` to open the file in the editor instead.
 
 The header can carry notes about how exact the comparison is:

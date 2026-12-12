@@ -19,7 +19,7 @@
 //! by this user, before it writes a byte. `serve`'s own socket, `remote.sock`, is named by [`serve_socket_path`].
 
 use crate::control_listener::ControlListener;
-use crate::panel_control::euid;
+use crate::panel_control::{euid, option_refused_as_shut, read_when_ready};
 use crate::remote_devices::Grant;
 pub use crate::remote_pairing::PairMode;
 use crate::tab_set::{GoneWhy, ObserverFrame, RowKey, WorkMark};
@@ -863,13 +863,11 @@ impl RvClient {
                 // macOS refuses any socket option once both directions are shut (EINVAL), as after the server
                 // closed or `writer()` was shut down. The read then waits in `poll` and never blocks itself, so the
                 // deadline holds whatever state the socket is in.
-                Err(e) if cfg!(target_os = "macos") && e.kind() == io::ErrorKind::InvalidInput => {
-                    match read_when_ready(&self.stream, &mut chunk, left) {
-                        Ok(Some(n)) => Ok(n),
-                        Ok(None) => continue,
-                        Err(e) => Err(e),
-                    }
-                }
+                Err(e) if option_refused_as_shut(&e) => match read_when_ready(&self.stream, &mut chunk, left) {
+                    Ok(Some(n)) => Ok(n),
+                    Ok(None) => continue,
+                    Err(e) => Err(e),
+                },
                 Err(e) => return Err(e),
             };
             match read {
@@ -881,47 +879,6 @@ impl RvClient {
             }
         }
     }
-}
-
-/// Waits up to `wait` for `stream` to be readable, then reads once without blocking: `None` when nothing came.
-fn read_when_ready(stream: &UnixStream, chunk: &mut [u8], wait: Duration) -> io::Result<Option<usize>> {
-    let mut fds = [libc::pollfd {
-        fd: stream.as_raw_fd(),
-        events: libc::POLLIN,
-        revents: 0,
-    }];
-    let ms = wait.as_millis().clamp(1, i32::MAX as u128) as libc::c_int;
-    // SAFETY: `fds` is one valid `pollfd` on a descriptor `stream` keeps open for the call.
-    let ready = unsafe { libc::poll(fds.as_mut_ptr(), 1, ms) };
-    if ready < 0 {
-        let e = io::Error::last_os_error();
-        return if e.kind() == io::ErrorKind::Interrupted {
-            Ok(None)
-        } else {
-            Err(e)
-        };
-    }
-    if ready == 0 {
-        return Ok(None);
-    }
-    // SAFETY: `chunk` is writable for its whole length; `MSG_DONTWAIT` keeps this one call from blocking.
-    let n = unsafe {
-        libc::recv(
-            stream.as_raw_fd(),
-            chunk.as_mut_ptr().cast(),
-            chunk.len(),
-            libc::MSG_DONTWAIT,
-        )
-    };
-    if n < 0 {
-        let e = io::Error::last_os_error();
-        return if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted) {
-            Ok(None)
-        } else {
-            Err(e)
-        };
-    }
-    Ok(Some(n as usize))
 }
 
 #[cfg(test)]
@@ -984,41 +941,6 @@ mod tests {
             .expect("shutdown left the writer held")
             .is_err());
         writing.join().unwrap();
-    }
-
-    #[test]
-    fn read_when_ready_returns_within_its_wait_on_an_open_quiet_socket() {
-        let (a, _b) = UnixStream::pair().unwrap();
-        let (done, answer) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let mut chunk = [0u8; 16];
-            done.send(read_when_ready(&a, &mut chunk, Duration::from_millis(30)))
-                .unwrap();
-        });
-        assert_eq!(
-            answer
-                .recv_timeout(Duration::from_secs(60))
-                .expect("quiet poll returns")
-                .unwrap(),
-            None
-        );
-    }
-
-    #[test]
-    fn read_when_ready_reads_what_is_there_and_then_the_end() {
-        let (a, mut b) = UnixStream::pair().unwrap();
-        b.write_all(b"line\n").unwrap();
-        drop(b);
-        let mut chunk = [0u8; 16];
-        assert_eq!(
-            read_when_ready(&a, &mut chunk, Duration::from_secs(5)).unwrap(),
-            Some(5)
-        );
-        assert_eq!(&chunk[..5], b"line\n");
-        assert_eq!(
-            read_when_ready(&a, &mut chunk, Duration::from_secs(5)).unwrap(),
-            Some(0)
-        );
     }
 
     #[test]

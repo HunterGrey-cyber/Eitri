@@ -264,6 +264,27 @@ fn read_with_alt_mod(
         kernel.config.borrow().get(eitri_core::agent_prefs::USER_SETTINGS_KEY),
     )?;
     agent::setting_sources::configure(user_settings);
+    // The name the Claude CLI under a tab runs under (`agent.claude_entrypoint`: "eitri", the default, or
+    // "sdk"), pinned before any sidecar starts. Only the local sidecar's environment carries it.
+    let claude_entrypoint = eitri_core::agent_prefs::parse_claude_entrypoint(
+        kernel
+            .config
+            .borrow()
+            .get(eitri_core::agent_prefs::CLAUDE_ENTRYPOINT_KEY),
+    )?;
+    agent::claude_entrypoint::configure(claude_entrypoint);
+    // A value already in Eitri's environment wins over the key (`agent::claude_entrypoint::override_for`), so the line
+    // says which of the two decides.
+    if std::env::var_os(agent::claude_entrypoint::ENTRYPOINT_VAR).is_some() {
+        eprintln!(
+            "[agent] the Claude CLI keeps the CLAUDE_CODE_ENTRYPOINT in Eitri's environment; agent.claude_entrypoint \
+             does not apply"
+        );
+    } else if claude_entrypoint == agent::claude_entrypoint::ClaudeEntrypoint::Sdk {
+        eprintln!(
+            "[agent] the Claude CLI keeps the SDK's own entrypoint name (init.lua's agent.claude_entrypoint = \"sdk\")"
+        );
+    }
     let history_turns = eitri_core::agent_prefs::parse_history_turns(
         kernel.config.borrow().get(eitri_core::agent_prefs::HISTORY_TURNS_KEY),
     )?;

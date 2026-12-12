@@ -134,7 +134,8 @@ describe("installation", () => {
     expect(rows.some((row) => row.action === "scroll.page_up")).toBe(false);
   });
   it("passes the page's labels to the in-page sheet", async () => {
-    cleanup = await install({ rows: pageRows, run: vi.fn(() => true), labels: { sheetTitle: "按键" } });
+    cleanup = await install({ rows: pageRows, run: vi.fn(() => true), labels: { sheetTitle: "按键" },
+      initial: { timeoutlen: 1000, hasKeys: true } });
     key("?", { shiftKey: true });
     expect(document.querySelector("#eitri-keys-sheet h2")!.textContent).toBe("按键");
     key("Escape");
@@ -191,6 +192,49 @@ describe("installation", () => {
     events.get("focus")!({ has_keys: true });
     expect(hud.hidden).toBe(false);
     expect(current.classList.contains("eitri-keys-dimmed")).toBe(false);
+  });
+
+  it("does not have the keys until the host says so", async () => {
+    // A page can open beside a module that is being typed in: with no word from the host the keys are not its own.
+    cleanup = await install({ rows: pageRows, run: vi.fn(() => true), initial: { timeoutlen: 1000, prefix: "Ctrl+b" } });
+    const hud = document.querySelector<HTMLElement>("#eitri-keys-hud")!;
+    expect(hud.dataset.dimmed).toBe("true");
+    key("j");
+    expect(window.scrollTo).not.toHaveBeenCalled();
+    events.get("focus")!({ has_keys: true });
+    expect(hud.dataset.dimmed).not.toBe("true");
+    key("j");
+    expect(window.scrollTo).toHaveBeenCalledTimes(1);
+  });
+
+  it("takes the host's word heard before the installation over what the page says", async () => {
+    // The host says who has the keys once after the page's hello; the kit, loaded before the page's own scripts,
+    // hears it even when the page installs later and claims the keys.
+    const heard = new Map<string, Set<(data: unknown) => void>>();
+    window.eitriPlugin = {
+      call,
+      on: (name, fn) => {
+        const set = heard.get(name) ?? new Set();
+        heard.set(name, set);
+        set.add(fn);
+        return () => { set.delete(fn); };
+      },
+    };
+    const say = (value: boolean) => heard.get("focus")?.forEach((fn) => fn({ has_keys: value }));
+    vi.resetModules();
+    const fresh = await import("./install");
+    say(false);
+    cleanup = await fresh.install({ rows: pageRows, run: vi.fn(() => true), initial: { timeoutlen: 1000, hasKeys: true, prefix: "Ctrl+b" } });
+    key("j");
+    expect(window.scrollTo).not.toHaveBeenCalled();
+    say(true);
+    key("j");
+    expect(window.scrollTo).toHaveBeenCalledTimes(1);
+    // A later installation starts from the host's latest word, with nothing said in between.
+    cleanup();
+    cleanup = await fresh.install({ rows: pageRows, run: vi.fn(() => true), initial: { timeoutlen: 1000, hasKeys: false, prefix: "Ctrl+b" } });
+    key("j");
+    expect(window.scrollTo).toHaveBeenCalledTimes(2);
   });
 
   it("applies keys_config timeout changes to later prefixes", async () => {
@@ -485,7 +529,7 @@ describe("installation", () => {
     const find: Row = { action: "item.find", keys: ["f"], context: "页面", desc: "查找" };
     call.mockImplementation(async (_verb: string, args: { rows: Row[] }) => ({ rows: args.rows }));
     const run = vi.fn(() => true);
-    cleanup = await install({ rows: [find], run });
+    cleanup = await install({ rows: [find], run, initial: { timeoutlen: 1000, hasKeys: true } });
     const declared: Row[] = call.mock.calls[0][1].rows;
     expect(declared.map((row) => row.action)).not.toContain("hint.start");
     expect(declared.filter((row) => row.keys.includes("f"))).toEqual([find]);

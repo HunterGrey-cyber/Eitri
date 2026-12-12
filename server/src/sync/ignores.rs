@@ -125,7 +125,20 @@ impl Git<'_> {
         })
         .await;
         match result {
-            Ok(Ok((stdout, stderr, status, ()))) => Ok((status.code().unwrap_or(-1), stdout, stderr)),
+            // A Git stopped by a signal gave no answer. Callers read exit codes 0 and 1 as answers ("ignored", "not
+            // ignored"), so a death must never reach them as a code: reading it as "not ignored" would sync excluded
+            // paths.
+            Ok(Ok((stdout, stderr, status, ()))) => match status.code() {
+                Some(code) => Ok((code, stdout, stderr)),
+                None => {
+                    use std::os::unix::process::ExitStatusExt;
+                    Err(format!(
+                        "git {} was stopped by signal {}",
+                        args.join(" "),
+                        status.signal().unwrap_or_default()
+                    ))
+                }
+            },
             error => {
                 let _ = child.kill().await;
                 let _ = child.wait().await;

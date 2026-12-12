@@ -421,8 +421,8 @@ pub enum AgentDomainEvent {
         /// the provider's OWN vocabulary, kept for diagnostics rather than collapsed into `mode`.
         provider_mode: String,
         /// True when entering bypass applied Verdandi's conservative floor
-        /// (`PermissionModeChanged.bypass_default_deny_applied`). Eitri states `unrestricted` on
-        /// every session (`build_create_request`), so this must never happen in practice; see the
+        /// (`PermissionModeChanged.bypass_default_deny_applied`). Eitri states a non-empty deny list
+        /// on every session (`build_create_request`), so this must never happen in practice; see the
         /// translate-side match arm for what a `true` here means.
         floor_applied: bool,
     },

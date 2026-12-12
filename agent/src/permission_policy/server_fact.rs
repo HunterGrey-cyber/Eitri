@@ -430,10 +430,24 @@ mod tests {
                     link(&git.join(format!("l/{i}")), "../description");
                 }
             });
+            // Nested deeper under `modules/` than the walk goes.
             repo("git-modules", &|git| {
-                for i in 0..1025 {
-                    std::fs::create_dir_all(git.join(format!("modules/m{i}"))).unwrap();
-                }
+                std::fs::create_dir_all(git.join("modules").join(vec!["m"; 70].join("/"))).unwrap();
+            });
+            // An index git would not read as it is read here.
+            repo("git-index", &|git| write(&git.join("index"), "DIRC\0\0\0\x05\0\0\0\0"));
+            // A submodule checked out with a `.git` naming a git directory outside the project.
+            repo("git-gitlink-out", &|git| {
+                let mut index = b"DIRC\0\0\0\x02\0\0\0\x01".to_vec();
+                index.extend([0u8; 24]);
+                index.extend(0o160000u32.to_be_bytes());
+                index.extend([0u8; 12]);
+                index.extend([0x11u8; 20]);
+                index.extend(3u16.to_be_bytes());
+                index.extend(b"sub\0\0\0\0\0\0\0");
+                index.extend([0u8; 20]);
+                std::fs::write(git.join("index"), index).unwrap();
+                write(&git.parent().unwrap().join("sub/.git"), "gitdir: /\n");
             });
             // More directories than the work budget can list, far fewer than the git directory's own limit.
             repo("git-busy", &|git| {
@@ -456,6 +470,12 @@ mod tests {
             git_dir(&git_itself);
             chmod(&git_itself, 0o700);
             reason_roots.push(git_itself);
+            // A root that may not be searched: whether it holds a `.git` cannot be looked up.
+            let unsearchable = at.join("unsearchable");
+            std::fs::create_dir_all(&unsearchable).unwrap();
+            chmod(&unsearchable, 0o600);
+            scene.locked.push(unsearchable.clone());
+            reason_roots.push(unsearchable);
             let empty_git = at.join("empty-git");
             std::fs::create_dir_all(empty_git.join(".git")).unwrap();
             chmod(&empty_git, 0o700);

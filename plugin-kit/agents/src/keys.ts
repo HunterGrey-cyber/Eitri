@@ -12,7 +12,7 @@ export type KeysKit = {
   install(opts: {
     rows: KeyRow[];
     run(action: string, ev: KeyboardEvent): boolean;
-    initial?: { timeoutlen: number; hasKeys: boolean; prefix?: string | null; settings?: unknown };
+    initial?: { timeoutlen: number; hasKeys?: boolean; prefix?: string | null; settings?: unknown };
   }): Promise<() => void>;
   message(text: string): void;
 };
@@ -40,7 +40,7 @@ export async function bindKeys(opts: BindOptions, store: Store, bridge: Bridge, 
   ];
   const remove = await keys.install({
     rows: bindings.map(([action, key, desc]) => ({ action, keys: [key], context: "Agents", desc })),
-    initial: { timeoutlen: hello.timeoutlen ?? 1000, hasKeys: true, prefix: hello.prefix, settings: hello.keys_settings },
+    initial: { timeoutlen: hello.timeoutlen ?? 1000, prefix: hello.prefix, settings: hello.keys_settings },
     run(action) {
       const order = opts.order();
       const selected = store.selection();

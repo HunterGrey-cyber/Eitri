@@ -409,13 +409,19 @@ pub(crate) fn read_line(stream: &UnixStream, deadline: Instant, max: usize) -> R
             return Err(LineFail::TimedOut);
         }
         // A zero timeout is an error to set, and means "no timeout" to some platforms.
-        if stream
-            .set_read_timeout(Some(left.max(Duration::from_millis(1))))
-            .is_err()
-        {
-            return Err(LineFail::Io);
-        }
-        match reader.read(&mut chunk) {
+        let left = left.max(Duration::from_millis(1));
+        let read = match stream.set_read_timeout(Some(left)) {
+            Ok(()) => reader.read(&mut chunk),
+            // A peer that answered and closed at once (a refusal before reading): what it sent is still there; the
+            // read waits in `poll` and never blocks itself, so the deadline holds.
+            Err(e) if option_refused_as_shut(&e) => match read_when_ready(stream, &mut chunk, left) {
+                Ok(Some(n)) => Ok(n),
+                Ok(None) => continue,
+                Err(e) => Err(e),
+            },
+            Err(_) => return Err(LineFail::Io),
+        };
+        match read {
             Ok(0) if buf.is_empty() => return Err(LineFail::Empty),
             Ok(0) => return Err(LineFail::Partial),
             Ok(n) => buf.extend_from_slice(&chunk[..n]),
@@ -426,6 +432,54 @@ pub(crate) fn read_line(stream: &UnixStream, deadline: Instant, max: usize) -> R
             Err(_) => return Err(LineFail::Io),
         }
     }
+}
+
+/// Whether a socket option failed because macOS refuses any once both directions of the socket are shut (EINVAL), as
+/// after a peer that answered and closed at once. Nothing more can arrive on such a socket, what was sent before is still
+/// there to read, and a write fails at once. Linux sets the option in that state, so this is never true there.
+pub(crate) fn option_refused_as_shut(e: &io::Error) -> bool {
+    cfg!(target_os = "macos") && e.kind() == io::ErrorKind::InvalidInput
+}
+
+/// Waits up to `wait` for `stream` to be readable, then reads once without blocking: `None` when nothing came.
+pub(crate) fn read_when_ready(stream: &UnixStream, chunk: &mut [u8], wait: Duration) -> io::Result<Option<usize>> {
+    let mut fds = [libc::pollfd {
+        fd: stream.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    }];
+    let ms = wait.as_millis().clamp(1, i32::MAX as u128) as libc::c_int;
+    // SAFETY: `fds` is one valid `pollfd` on a descriptor `stream` keeps open for the call.
+    let ready = unsafe { libc::poll(fds.as_mut_ptr(), 1, ms) };
+    if ready < 0 {
+        let e = io::Error::last_os_error();
+        return if e.kind() == io::ErrorKind::Interrupted {
+            Ok(None)
+        } else {
+            Err(e)
+        };
+    }
+    if ready == 0 {
+        return Ok(None);
+    }
+    // SAFETY: `chunk` is writable for its whole length; `MSG_DONTWAIT` keeps this one call from blocking.
+    let n = unsafe {
+        libc::recv(
+            stream.as_raw_fd(),
+            chunk.as_mut_ptr().cast(),
+            chunk.len(),
+            libc::MSG_DONTWAIT,
+        )
+    };
+    if n < 0 {
+        let e = io::Error::last_os_error();
+        return if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted) {
+            Ok(None)
+        } else {
+            Err(e)
+        };
+    }
+    Ok(Some(n as usize))
 }
 
 /// `request` as the one line it is sent as.
@@ -575,12 +629,16 @@ fn send(sock: &Path, request: &Request, timeout: Duration) -> Result<Reply, Stri
     let left = deadline
         .saturating_duration_since(Instant::now())
         .max(Duration::from_millis(1));
-    stream
+    // A panel that refuses before reading answers and closes, and the write can fail after that (EPIPE, or on macOS
+    // the timeout refused as on a shut socket); its answer is still there to read, and says more than the write.
+    let wrote = stream
         .set_write_timeout(Some(left))
-        .and_then(|()| stream.write_all(line.as_bytes()))
-        .map_err(|e| format!("could not send to {}: {e}", sock.display()))?;
-    let reply =
-        read_line(&stream, deadline, MAX_LINE).map_err(|why| format!("no reply from {} ({why:?})", sock.display()))?;
+        .and_then(|()| stream.write_all(line.as_bytes()));
+    let reply = match (wrote, read_line(&stream, deadline, MAX_LINE)) {
+        (_, Ok(reply)) => reply,
+        (Err(e), Err(_)) => return Err(format!("could not send to {}: {e}", sock.display())),
+        (Ok(()), Err(why)) => return Err(format!("no reply from {} ({why:?})", sock.display())),
+    };
     let reply = String::from_utf8_lossy(&reply);
     if reply == "ok" {
         Ok(Reply::Ok)
@@ -2513,5 +2571,75 @@ mod tests {
         drop(ours(claim_for(&dir, &ControlKey::Project(&root()), None)));
         assert!(!socket_path(&dir, &root()).unwrap().exists());
         assert!(!pid_path(&dir, &root()).exists());
+    }
+
+    #[test]
+    fn read_when_ready_returns_within_its_wait_on_an_open_quiet_socket() {
+        let (a, _b) = UnixStream::pair().unwrap();
+        let (done, answer) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut chunk = [0u8; 16];
+            done.send(read_when_ready(&a, &mut chunk, Duration::from_millis(30)))
+                .unwrap();
+        });
+        assert_eq!(
+            answer
+                .recv_timeout(Duration::from_secs(60))
+                .expect("quiet poll returns")
+                .unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn read_when_ready_reads_what_is_there_and_then_the_end() {
+        let (a, mut b) = UnixStream::pair().unwrap();
+        b.write_all(b"line\n").unwrap();
+        drop(b);
+        let mut chunk = [0u8; 16];
+        assert_eq!(
+            read_when_ready(&a, &mut chunk, Duration::from_secs(5)).unwrap(),
+            Some(5)
+        );
+        assert_eq!(&chunk[..5], b"line\n");
+        assert_eq!(
+            read_when_ready(&a, &mut chunk, Duration::from_secs(5)).unwrap(),
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn a_refusal_sent_before_the_request_was_read_reaches_the_sender() {
+        // The panel answers and closes without reading; whether the sender's write lands before the close or fails
+        // after it (EPIPE) varies from round to round, and the refusal must come back either way.
+        let scratch = ScratchDir::new("eitri-pc", "refuse-early");
+        let sock = agent::socket_path::in_dir(&scratch, "p.sock").unwrap();
+        let listener = UnixListener::bind(&sock).unwrap();
+        let rounds = 50;
+        let server = std::thread::spawn(move || {
+            for _ in 0..rounds {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream.write_all(b"refused: not your process\n").unwrap();
+            }
+        });
+        for _ in 0..rounds {
+            assert_eq!(
+                send(&sock, &Request::Raise, Duration::from_secs(60)),
+                Ok(Reply::Refused("not your process".to_owned()))
+            );
+        }
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn a_line_sent_just_before_the_peer_closed_is_read() {
+        // A server that refuses before reading answers and closes at once; macOS then refuses the client's read
+        // timeout, and the answer must still be read.
+        let (a, mut b) = UnixStream::pair().unwrap();
+        b.write_all(b"refused: not your process\n").unwrap();
+        drop(b);
+        let deadline = Instant::now() + Duration::from_secs(60);
+        assert_eq!(read_line(&a, deadline, MAX_LINE).unwrap(), b"refused: not your process");
+        assert!(matches!(read_line(&a, deadline, MAX_LINE), Err(LineFail::Empty)));
     }
 }

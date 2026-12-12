@@ -331,6 +331,26 @@ describe("Chooser", () => {
     expect(container.querySelector(".chooser-rename")).toBeNull();
   });
 
+  it("typing in the inline rename selects the text once, on opening: later keystrokes keep the caret, not a selection", () => {
+    const select = vi.spyOn(HTMLInputElement.prototype, "select");
+    try {
+      const { root, container, props } = renderChooser({ active: 1 });
+      fireEvent.keyDown(root, { key: "r", ctrlKey: true });
+      const field = container.querySelector<HTMLInputElement>(".chooser-rename")!;
+      expect(select).toHaveBeenCalledTimes(1);
+      for (const value of ["n", "no", "not", "note", "notes"]) {
+        fireEvent.change(field, { target: { value } });
+        // The caret sits at the end of what was typed; a selection here would be replaced by the next key.
+        expect(field.selectionStart).toBe(field.selectionEnd);
+      }
+      expect(select).toHaveBeenCalledTimes(1);
+      fireEvent.keyDown(field, { key: "Enter" });
+      expect(props.onRenameTab).toHaveBeenCalledWith(1, "notes");
+    } finally {
+      select.mockRestore();
+    }
+  });
+
   /** The field starts from the tab's own name, as the tab bar's rename does: the row's label also carries the
    *  tab's number (and, in an extra view, ` · agent N`), and Enter on it unchanged saved `1 notes` as the name,
    *  so the tab read `1 1 notes`. */

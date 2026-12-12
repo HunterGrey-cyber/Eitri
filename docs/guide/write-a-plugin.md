@@ -317,14 +317,15 @@ const hello = await window.eitriPlugin.call("host.hello");
 const remove = await window.eitriKeys.install({
   rows: [{ action: "list.open", keys: ["<CR>"], context: "my page", desc: "open the selected item" }],
   run(action, event) { if (action === "list.open") { openSelected(); return true; } return false; },
-  initial: { timeoutlen: hello.timeoutlen, hasKeys: true, prefix: hello.prefix, settings: hello.keys_settings },
+  initial: { timeoutlen: hello.timeoutlen, prefix: hello.prefix, settings: hello.keys_settings },
 });
 ```
 
 - **`install(options)`** declares the rows to Eitri (`keys.declare`, so `?` and Eitri's key sheet list them) and
   returns a promise of a function that removes the installation. Installing again replaces the earlier
   installation. `run(action, event)` is called when one of your keys is pressed and returns `true` when it handled
-  it. A row is `{action, keys, context, desc}`: `action` lower-case letters, digits and `_.-`, at most 40 characters;
+  it. The page's keys act only while Eitri says the page has the keys: a page that opens beside the module you are
+  typing in starts without them. A row is `{action, keys, context, desc}`: `action` lower-case letters, digits and `_.-`, at most 40 characters;
   one to ten keys in Vim's notation (`j`, `gg`, `<C-d>`, `<CR>`, `<Esc>`); `context` at most 40 characters and `desc`
   at most 80. The keys Eitri keeps (the prefix, `Ctrl+h/j/k/l`, `Ctrl+=`, `Ctrl+-`, `Ctrl+0`, `F11`, any `Ctrl+Shift`
   or Super chord) are refused, and so is a key two of your actions share.
@@ -594,7 +595,7 @@ async function start() {
       if (action === "waiting.back") { host.call("layout.focus", { target: "editor" }); return true; }
       return false;
     },
-    initial: { timeoutlen: hello.timeoutlen, hasKeys: true, prefix: hello.prefix, settings: hello.keys_settings },
+    initial: { timeoutlen: hello.timeoutlen, prefix: hello.prefix, settings: hello.keys_settings },
   });
   try {
     load(await host.call("agents.watch"));

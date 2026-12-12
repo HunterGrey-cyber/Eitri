@@ -73,6 +73,10 @@ fn the_cleanup_guard_kills_the_group_during_unwinding() {
         "/bin/sh",
     );
     wait_for_file(&scratch.0.join("ready"));
+    // The script can run before the worker has recorded its group; a guard dropped before then has nothing to kill.
+    until("the worker records the group", || {
+        running.control.group.lock().unwrap().is_some()
+    });
     let cleanup = GroupCleanup::new(&running);
     let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
         let _cleanup = cleanup;

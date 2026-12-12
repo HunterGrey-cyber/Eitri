@@ -207,6 +207,12 @@ struct Listing {
 }
 
 impl Listing {
+    /// The number of a read about to start: a list read after it is drawn over one read before it.
+    fn next_generation(&mut self) -> u64 {
+        self.generation += 1;
+        self.generation
+    }
+
     fn take_generation(&mut self, generation: u64) -> bool {
         if generation < self.shown {
             return false;
@@ -572,7 +578,12 @@ fn revoke_by_desk(shared: &Shared, ask: &RevokeAsk) -> DevicesInbound {
                 by: "desk".into(),
             });
             let read = Arc::clone(&*shared.devices.list_reader.lock().unwrap_or_else(|e| e.into_inner()));
-            read(&shared.store)
+            // Numbered like any other read, after the store changed: a list already shown is drawn over.
+            let generation = lock(&shared.devices.listing).next_generation();
+            match read(&shared.store) {
+                DevicesInbound::Listed(_, rows) => DevicesInbound::Listed(generation, rows),
+                other => other,
+            }
         }
         Ok(false) => DevicesInbound::Refused(NO_SUCH_DEVICE),
         Err(e) => {
@@ -729,11 +740,7 @@ fn list_off_the_tick(shared: Arc<Shared>) {
     let started = started_off_the_tick(shared, DESK, |shared| loop {
         let _reset = ListingReset(&shared.devices.listing);
         let read = Arc::clone(&*lock(&shared.devices.list_reader));
-        let generation = {
-            let mut listing = lock(&shared.devices.listing);
-            listing.generation += 1;
-            listing.generation
-        };
+        let generation = lock(&shared.devices.listing).next_generation();
         let line = match read(&shared.store) {
             DevicesInbound::Listed(_, rows) => DevicesInbound::Listed(generation, rows),
             other => other,

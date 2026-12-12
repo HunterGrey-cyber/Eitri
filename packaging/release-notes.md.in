@@ -10,6 +10,86 @@ into an Eitri window, and Eitri reopens your files where you left them. A window
 lives on another Linux machine, over ssh (experimental, off by default). Your Neovim stays the editor: a real
 `nvim --embed` with your own `init.lua`, plugins, LSP and keymaps.
 
+0.4.1 is 0.4.0 with fixes: permission checks that now ask where they could not look, data a failed move or an
+unreadable file no longer costs you, and a set of smaller fixes in the panel, the editor and remote windows. Claude
+tabs also start the Claude CLI under the name `eitri`.
+
+## What's new since 0.4.0
+
+**Claude tabs**
+
+- The Claude CLI that a Claude tab starts now runs under the name `eitri` (`CLAUDE_CODE_ENTRYPOINT=eitri`) instead of
+  the Agent SDK's own. `eitri.config.set("agent.claude_entrypoint", "sdk")` in `init.lua` keeps the SDK's name, and a
+  `CLAUDE_CODE_ENTRYPOINT` already set in the environment you start Eitri from is used as it is. In a remote window,
+  Claude tabs keep the SDK's name.
+- Claude Code's Artifact tools (`Artifact`, `ArtifactCheck`, `ArtifactComments`, `ArtifactData`) publish content that
+  the panel cannot show, so every Claude tab turns them off, and a call to one that still arrives is refused without
+  a card, in every mode.
+
+**Permissions**
+
+- A read-only `git` command no longer runs without a card when Eitri cannot examine what git would read: a `.git` at
+  the project root or above it, a submodule's git directory or a configuration include that fails to open for a
+  reason other than "not found" (permission denied, an I/O error) now shows a card.
+- A read-only `git` command (`git status`, `git diff`) in a project whose `.git` holds a submodule's git directory
+  that Eitri did not check no longer runs without a card. Eitri now finds the submodules git enters from the index,
+  checks every git directory under `.git/modules/`, and shows a card where it cannot read the index the way git
+  does. Before, a `.git` from an archive or a copied folder could make such a command run a program it names.
+- In a Manual tab, a file edit or command the model sends in the same message as its plan, after the plan's
+  approval request, now shows a card once you approve the plan. Before, Claude Code's own auto mode decided it, so an
+  edit inside the project could go through without one.
+- A remote project's sync no longer treats a `git check-ignore` that was killed by a signal as "nothing is ignored";
+  the ignore check fails instead, so files your ignore rules exclude are not copied on a guess.
+
+**Your data**
+
+- One saved session record that cannot be read no longer costs that session its saved history.
+- Moving a workspace to another window no longer deletes it when it did not all arrive: a workspace too large for one
+  message is refused before anything moves, and a move the other window never received keeps the workspace.
+- Closing a window now asks about a remote tab's unsent text, which the window does not keep, instead of dropping it.
+
+**Smaller fixes**
+
+- Dragging a pane divider while a pane of its split closes or moves no longer stops the window, and a fast drag no
+  longer overshoots.
+- With Neovim 0.12 or newer, a click, a drag or the wheel on a floating window (snacks.nvim's explorer, for example)
+  reaches the float instead of the split under it.
+- The eitri.nvim plugin loads on Neovim 0.13; it stopped with an error at startup because 0.13 removed an event it
+  listened for. Neovim 0.13 is not fully supported yet (see the known issues): when Eitri starts with 0.13 or newer,
+  its top line says so once.
+- After a zoom bound as repeatable (`bind -r m resize-pane -Z` in an imported tmux configuration), the next key goes
+  to the zoomed module instead of being taken as another zoom.
+- Closing a terminal whose shell's state cannot be read now asks first, as it does when a job is running.
+- Turn review marks a file under a path git ignores, or inside a nested repository, as not reviewed instead of
+  showing it as `+0 -0`.
+- Touchpad scrolling in the editor moves the right distance at a display scale of 2.
+- In the companion window, `<prefix> :` keeps its command line open, and the panel's `/` prompt stays open when the
+  keys arrive.
+- Renaming a tab in the tab chooser keeps what you type.
+- In a plugin page, keys such as `/`, `=` and the digits match on keyboard layouts that need Shift for them, such as
+  German and French.
+- A plugin page opened next to the module you are typing in no longer takes the keys.
+- The labels that `<prefix>` shows on the top bar stand on their items again.
+- A `!` line sent as the first message of a tab that starts in plan mode runs as a shell line once plan mode is on,
+  instead of going to the model as words.
+- `↑` takes back nothing from a tab that is moving to another window; the move carries its queued messages.
+- Handing a Codex or other external agent tab to a terminal is refused, instead of closing its session and offering
+  a `claude --resume` that cannot work.
+- In a remote window, a start that lost its login-environment retry no longer leaves every later start waiting, and
+  leaving a reattached remote tab waiting keeps its agent running on the server.
+- The key sheet's `i` row says that `o` does the same, in plain words.
+
+**What this can break:**
+
+- **The Claude CLI in a Claude tab runs as `eitri`.** Anything that reads `CLAUDE_CODE_ENTRYPOINT` (a hook, a status
+  line, a script) sees `eitri` where 0.4.0 gave `sdk-ts` (a remote window's tabs keep `sdk-ts`).
+  `eitri.config.set("agent.claude_entrypoint", "sdk")` brings the old name back.
+- **The Artifact tools are not available in Claude tabs.** A Claude Code setup that relies on them inside Eitri gets a
+  refusal.
+- **More cards for `git` in some repositories.** In a repository with more than 1,024 submodules, an index larger
+  than 64 MiB, a split or sparse index, or `index.threads` set, every read-only `git` command now shows a card, and
+  so does `git diff`, `git show` or `git log -p` with `--submodule`.
+
 ## What's new since 0.3.0
 
 **Many agents at once**
@@ -629,7 +709,7 @@ Not tried yet:
 - steering a message into a running turn anywhere but a Claude Code tab;
 - the editor tools with a language server, and `terminal.claude_ide` with an interactive `claude`.
 
-0.4.0 is an early release and not yet stable: expect rough edges, and the `init.lua` API and the default keys may
+0.4.1 is an early release and not yet stable: expect rough edges, and the `init.lua` API and the default keys may
 still change during 0.x. What you may run into is listed in the known issues (`docs/known-issues.md` in the
 repository).
 

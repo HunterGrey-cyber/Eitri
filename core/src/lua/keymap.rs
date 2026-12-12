@@ -454,6 +454,40 @@ mod tests {
         );
     }
 
+    /// The sample binds `m` to the zoom with `-r`, and `j`/`k` to resizes with `-r`: right after `prefix m`, a `j` still
+    /// reaches the module the zoom put on screen instead of running a resize.
+    #[test]
+    fn after_the_sample_tmux_zoom_a_j_reaches_the_module() {
+        use crate::keymap::prefix::{Outcome, Prefix, PrefixCommand, Press};
+        use crate::layout::{ModuleId, ModuleKeys};
+        let k = |s: &str| KeySpec::parse(s).unwrap();
+        let home = sample_tmux_home();
+        let (map, _) = import_sample_tmux(&home);
+        assert!(map
+            .lookup(&k("m"))
+            .is_some_and(|b| b.action == Action::Zoom && b.repeatable));
+        let module_keys = ModuleKeys::build(&Vec::<(ModuleId, Option<String>)>::new(), &map).unwrap();
+        let prefix = *map.prefix();
+        let mut machine = Prefix::new(Rc::new(map), Rc::new(module_keys));
+        let t0 = std::time::Instant::now();
+        assert_eq!(machine.press(Press::Key(prefix), 1, t0), Outcome::Swallow);
+        machine.release(1);
+        assert_eq!(
+            machine.press(Press::Key(k("m")), 2, t0),
+            Outcome::Run(PrefixCommand::Run(Action::Zoom))
+        );
+        machine.release(2);
+        for (ms, name) in [(0, "j"), (16, "k"), (300, "j")] {
+            let at = t0 + std::time::Duration::from_millis(ms);
+            assert_eq!(
+                machine.press(Press::Key(k(name)), 3, at),
+                Outcome::Pass,
+                "{name} {ms} ms after the zoom"
+            );
+            machine.release(3);
+        }
+    }
+
     /// A user's `init.lua` may already carry the snippet; with the import on, it applies on top of the
     /// import of the same file without a single error, and the keymap is the same.
     #[test]

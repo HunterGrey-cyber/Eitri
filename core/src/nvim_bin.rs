@@ -50,6 +50,23 @@ pub const NEOVIM_BIN_ENV: &str = "NEOVIM_BIN";
 /// requirement, 0.12, is Neovide's. LazyVim wants more (0.11.2), but that is LazyVim's to say.
 pub const MINIMUM_VERSION: (u64, u64, u64) = (0, 11, 0);
 
+/// The oldest nvim release Eitri does not fully support yet: it starts and edits, but some of Eitri's parts (file
+/// reload among them) behave differently on it. Compared by version because this is about what has been made to
+/// work, not about a feature nvim has or lacks.
+pub const FIRST_NOT_FULLY_SUPPORTED: (u64, u64) = (0, 13);
+
+/// The one line a window shows when the nvim it runs is [`FIRST_NOT_FULLY_SUPPORTED`] or newer; `None` for an older
+/// one, which is supported.
+pub fn support_note(version: (u64, u64, u64)) -> Option<String> {
+    let (major, minor, _) = version;
+    ((major, minor) >= FIRST_NOT_FULLY_SUPPORTED).then(|| {
+        format!(
+            "Neovim {major}.{minor} is not fully supported yet; file reload and a few other features may misbehave. \
+             Use 0.12 or set {NVIM_OVERRIDE_ENV} to a 0.12 build."
+        )
+    })
+}
+
 /// `$XDG_DATA_HOME/eitri/<this>`: where the installer's `tar --strip-components=1`
 /// lands a version, and where [`resolve`] looks for one. The exact path a match is built from is
 /// `<root>/<X.Y.Z>/bin/nvim` -- the layout contract this module shares with the installer.
@@ -108,6 +125,17 @@ impl Choice {
         match self {
             Choice::Explicit(path) | Choice::Private { path, .. } => Some(path),
             Choice::Inherited(_) | Choice::Path => None,
+        }
+    }
+
+    /// The version of the nvim this choice runs: a private copy's from its directory name, any other from its
+    /// `--version` (the plain `nvim` looked up on `path_var`, as the fork's own spawn finds it); `None` when it cannot
+    /// be read. It may spawn that nvim and wait up to two seconds: never call it on the GTK thread.
+    pub fn running_version(&self, path_var: Option<&OsStr>) -> Option<(u64, u64, u64)> {
+        match self {
+            Choice::Private { version, .. } => Some(*version),
+            Choice::Explicit(path) | Choice::Inherited(path) => version_of_binary(path),
+            Choice::Path => which_nvim(path_var).and_then(|path| version_of_binary(&path)),
         }
     }
 
@@ -465,6 +493,50 @@ pub fn resolve() -> Result<Choice, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_a_release_not_fully_supported_gets_the_note() {
+        for older in [(0, 11, 0), (0, 12, 6), (0, 12, 99)] {
+            assert_eq!(support_note(older), None, "{older:?}");
+        }
+        assert_eq!(
+            support_note((0, 13, 0)).as_deref(),
+            Some(
+                "Neovim 0.13 is not fully supported yet; file reload and a few other features may misbehave. \
+                 Use 0.12 or set EITRI_NVIM to a 0.12 build."
+            )
+        );
+        assert!(support_note((0, 14, 2))
+            .unwrap()
+            .starts_with("Neovim 0.14 is not fully supported yet;"));
+        assert!(support_note((1, 0, 0))
+            .unwrap()
+            .starts_with("Neovim 1.0 is not fully supported yet;"));
+    }
+
+    /// The real probe on `PATH`'s nvim: 0.13 and newer get the note, 0.11 and 0.12 nothing.
+    #[test]
+    #[ignore = "needs a real nvim on PATH; spends no tokens and needs no display"]
+    fn the_path_nvim_gets_the_note_only_when_not_fully_supported() {
+        let path = std::env::var_os("PATH");
+        let version = Choice::Path
+            .running_version(path.as_deref())
+            .expect("PATH's nvim answers --version");
+        let note = support_note(version);
+        eprintln!("nvim {version:?}: {note:?}");
+        assert_eq!(note.is_some(), (version.0, version.1) >= (0, 13), "{version:?}");
+    }
+
+    #[test]
+    fn a_private_copy_runs_the_version_its_directory_names() {
+        let choice = Choice::Private {
+            path: PathBuf::from("/data/eitri/nvim/0.13.0/bin/nvim"),
+            version: (0, 13, 0),
+            on_path: PathNvim::Absent,
+        };
+        assert_eq!(choice.running_version(None), Some((0, 13, 0)));
+        assert_eq!(Choice::Path.running_version(None), None, "no PATH, no nvim to ask");
+    }
+
     use super::*;
     use std::cell::Cell;
 

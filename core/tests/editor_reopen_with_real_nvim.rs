@@ -1297,7 +1297,11 @@ vim.api.nvim_create_autocmd('VimEnter', {once=true, callback=function()
     for _, buf in ipairs(vim.api.nvim_list_bufs()) do
       if buf ~= empty then vim.api.nvim_buf_delete(buf, {force=true}) end
     end
-    local started = vim.uv.hrtime()
+    local function cpu_now()
+      local usage = vim.uv.getrusage()
+      return (usage.utime.sec + usage.stime.sec) * 1000000 + usage.utime.usec + usage.stime.usec
+    end
+    local started, cpu_started = vim.uv.hrtime(), cpu_now()
     local count = 0
     for t, names in ipairs(tabs) do
       for f, name in ipairs(names) do
@@ -1306,7 +1310,8 @@ vim.api.nvim_create_autocmd('VimEnter', {once=true, callback=function()
         count = count + 1
       end
     end
-    vim.g.reopen_calibration = {micros=math.max(1, math.floor((vim.uv.hrtime()-started)/1000)), count=count}
+    vim.g.reopen_calibration = {micros=math.max(1, math.floor((vim.uv.hrtime()-started)/1000)),
+      cpu=math.max(1, cpu_now()-cpu_started), count=count}
   end
   vim.schedule(calibrate)
 end})
@@ -1314,8 +1319,8 @@ end})
 
     let mut medians = Vec::new();
     for (files, tabs) in [(2, 1), (10, 3), (32, 8)] {
-        let mut restores = Vec::new();
-        let mut calibrations = Vec::new();
+        let (mut restores, mut calibrations) = (Vec::new(), Vec::new());
+        let (mut restore_cpus, mut calibration_cpus) = (Vec::new(), Vec::new());
         for run in 0..5 {
             let mut rig = Rig::new(&format!("cost-{files}-{tabs}-{run}"));
             let mut record = rig.record(rig.leaf(0, true));
@@ -1352,18 +1357,32 @@ end})
             assert_eq!(nvim.lua("return #vim.api.nvim_list_tabpages()"), tabs);
             restores.push(micros);
             calibrations.push(calibration["micros"].as_u64().unwrap());
+            restore_cpus.push(nvim.lua("return package.loaded['eitri.reopen'].cpu").as_u64().unwrap());
+            calibration_cpus.push(calibration["cpu"].as_u64().unwrap());
             nvim.quit();
         }
-        restores.sort_unstable();
-        calibrations.sort_unstable();
-        let (restore, calibration) = (restores[2], calibrations[2]);
-        println!("{files} files/{tabs} tabs: restore median {restore} us, plain opens median {calibration} us");
-        medians.push((files, tabs, restore, calibration));
+        for samples in [
+            &mut restores,
+            &mut calibrations,
+            &mut restore_cpus,
+            &mut calibration_cpus,
+        ] {
+            samples.sort_unstable();
+        }
+        println!(
+            "{files} files/{tabs} tabs: restore median {} us, plain opens median {} us; CPU {} us against {} us",
+            restores[2], calibrations[2], restore_cpus[2], calibration_cpus[2]
+        );
+        medians.push((files, tabs, restore_cpus[2], calibration_cpus[2]));
     }
+    // Compared in nvim's CPU time: on a busy machine each of the restore's system calls can wait for the CPU again
+    // (its redraw, its capture, its lines to the window), which the clock counts and the plain opens barely meet. CPU
+    // time would not see a wait the restore itself made (a `vim.wait`, a `system()`, a blocking request); it makes
+    // none, and the O line's microseconds, which the window logs, still count any.
     for (files, tabs, restore, calibration) in medians {
         assert!(
             restore <= 3 * calibration,
-            "{files} files/{tabs} tabs: restore median {restore} us exceeds 3x plain opens median {calibration} us"
+            "{files} files/{tabs} tabs: restore median {restore} us of CPU exceeds 3x plain opens median {calibration} us"
         );
     }
 }

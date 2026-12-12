@@ -1326,6 +1326,12 @@ pub(super) fn handle_inbound_message(
                 refuse(&mut out, "terminal handoff is not available on remote tabs yet");
                 return out;
             }
+            // The command a terminal runs is `claude --resume`: it cannot reopen a Codex or ACP
+            // session, and the close below would leave that conversation out of the panel for nothing.
+            if state.tabs.get(tab).is_some_and(|t| *t.agent() != AgentId::Claude) {
+                refuse(&mut out, crate::terminal_handoff::NOT_CLAUDE);
+                return out;
+            }
             // Its session is the move's: handed to a terminal, the window it lands in would hold a
             // closed one.
             if state.tabs.is_moving(tab) {
@@ -1651,6 +1657,11 @@ pub(super) fn handle_inbound_message(
         }
         InboundMessage::TakeBackQueue { .. } => {
             let tab = tab_of(target);
+            // A frozen tab's queue is in the move's record and gives nothing back: said, not answered with nothing.
+            if state.tabs.is_moving(tab) {
+                refuse(&mut out, eitri_core::tab_set::MOVING);
+                return out;
+            }
             let drafts = state.tabs.take_back_queue(tab);
             out.send(
                 view,

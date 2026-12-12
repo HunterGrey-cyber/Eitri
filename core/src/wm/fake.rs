@@ -909,12 +909,14 @@ pub struct SentMsg {
 }
 
 /// The link to the other window as a recording: every message kept, a confirmed send answered when the test
-/// says, and a send refused while the test says the link refuses.
+/// says, and a send refused while the test says the link refuses. A message the real link could not frame (over its
+/// kind's cap) is refused as the link refuses it.
 #[derive(Default)]
 pub struct FakePeerPort {
     sent: RefCell<Vec<SentMsg>>,
     answers: RefCell<Vec<std::sync::mpsc::Sender<std::io::Result<()>>>>,
     refuse: RefCell<Option<String>>,
+    refuse_kind: RefCell<Option<(&'static str, String)>>,
     refuse_confirmed: RefCell<Option<String>>,
 }
 
@@ -934,6 +936,10 @@ impl FakePeerPort {
     pub fn refuse_sends(&self, why: Option<&str>) {
         *self.refuse.borrow_mut() = why.map(str::to_owned);
     }
+    /// Plain sends of `kind` fail with `why` from now on; other kinds go through.
+    pub fn refuse_kind(&self, kind: &'static str, why: &str) {
+        *self.refuse_kind.borrow_mut() = Some((kind, why.to_owned()));
+    }
     /// Answers the `n`th confirmed send (from 0), as the link thread does once the packet is on the socket or
     /// will never be.
     pub fn answer(&self, n: usize, answer: std::io::Result<()>) {
@@ -946,6 +952,15 @@ impl PeerPort for FakePeerPort {
         if let Some(why) = self.refuse.borrow().clone() {
             return Err(why);
         }
+        if let Some((_, why)) = self
+            .refuse_kind
+            .borrow()
+            .as_ref()
+            .filter(|(kind, _)| *kind == msg.kind())
+        {
+            return Err(why.clone());
+        }
+        crate::window_link::msg::frame(&msg).map_err(|e| e.to_string())?;
         self.sent.borrow_mut().push(SentMsg {
             msg,
             handoff,
@@ -960,6 +975,7 @@ impl PeerPort for FakePeerPort {
         if let Some(why) = self.refuse_confirmed.borrow().clone() {
             return Err(why);
         }
+        crate::window_link::msg::frame(&msg).map_err(|e| e.to_string())?;
         let (tx, rx) = std::sync::mpsc::channel();
         self.answers.borrow_mut().push(tx);
         self.sent.borrow_mut().push(SentMsg {

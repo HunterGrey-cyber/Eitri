@@ -10,7 +10,8 @@
 //! continues both where the last one stopped instead of starting again at zero. A final line without
 //! a newline is logged at end of input.
 //! The child's stderr goes to `cli-stderr.log`; `cli-env.json` lists the environment names the child
-//! receives that a scenario may assert on (`ANTHROPIC_API_KEY` only as `"present"`).
+//! receives that a scenario may assert on (`ANTHROPIC_API_KEY` only as `"present"`); `cli-denied.json` lists
+//! every tool name the child was given through `--disallowedTools` (no other argument is recorded).
 //!
 //! SIGINT, SIGTERM and SIGHUP are forwarded to the child, and the tap exits with the child's status
 //! (`128 + n` for a child killed by signal `n`). A lone `--version` runs the child with inherited stdio
@@ -110,6 +111,34 @@ fn env_record(env: &[(OsString, OsString)]) -> Value {
         names.insert(name.into_owned(), Value::String(shown));
     }
     Value::Object(names.into_iter().collect::<Map<_, _>>())
+}
+
+/// The tool names given through `--disallowedTools` (as `--disallowedTools a,b`, `--disallowedTools a b`
+/// up to the next argument that begins with `-`, or `--disallowedTools=a,b`), in order, split on commas and
+/// spaces.
+fn denied_tools(args: &[OsString]) -> Vec<String> {
+    const FLAG: &str = "--disallowedTools";
+    let mut names = Vec::new();
+    let mut take = |value: &str| {
+        names.extend(
+            value
+                .split([',', ' '])
+                .map(str::trim)
+                .filter(|n| !n.is_empty())
+                .map(str::to_owned),
+        )
+    };
+    let mut args = args.iter().map(|a| a.to_string_lossy()).peekable();
+    while let Some(arg) = args.next() {
+        if let Some(value) = arg.strip_prefix(FLAG).and_then(|rest| rest.strip_prefix('=')) {
+            take(value);
+        } else if arg == FLAG {
+            while let Some(value) = args.next_if(|next| !next.starts_with('-')) {
+                take(&value);
+            }
+        }
+    }
+    names
 }
 
 fn open_log(path: &Path) -> io::Result<File> {
@@ -324,6 +353,10 @@ fn main() {
     if let Err(e) = fs::write(log_dir.join("cli-env.json"), record) {
         die(&format!("cannot write cli-env.json: {e}"));
     }
+    let denied = serde_json::to_vec_pretty(&denied_tools(&args)).expect("a list of names serializes");
+    if let Err(e) = fs::write(log_dir.join("cli-denied.json"), denied) {
+        die(&format!("cannot write cli-denied.json: {e}"));
+    }
 
     let mut child = Command::new(&real)
         .args(&args)
@@ -404,6 +437,33 @@ fn drain_output(activity: &Activity, mut wait: impl FnMut() -> Result<(), mpsc::
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_disallowed_tools_values_are_read_from_the_arguments() {
+        let args = |list: &[&str]| list.iter().map(OsString::from).collect::<Vec<_>>();
+        assert_eq!(
+            denied_tools(&args(&[
+                "--model",
+                "m",
+                "--disallowedTools",
+                "Artifact,ArtifactData",
+                "--verbose",
+                "--disallowedTools=X, Y",
+                "--disallowedTools",
+                "P",
+                "Q",
+                "--allowedTools",
+                "Bash",
+            ])),
+            ["Artifact", "ArtifactData", "X", "Y", "P", "Q"]
+        );
+        assert!(denied_tools(&args(&["--allowedTools", "Artifact", "--disallowedToolsX", "Z"])).is_empty());
+        assert!(denied_tools(&args(&["--disallowedTools"])).is_empty());
+        assert_eq!(
+            denied_tools(&args(&["--disallowedTools", "Artifact", "-p", "hello"])),
+            ["Artifact"]
+        );
+    }
 
     #[test]
     fn an_unreleased_gate_pauses_before_checking_again() {

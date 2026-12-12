@@ -23,14 +23,22 @@ export function onRemove(reset: () => void): void {
 }
 
 let current: Element | null = null;
-let pageHasKeys = true;
+// The page does not have the keys until the host says so: a page can open beside a module that is being typed in.
+let pageHasKeys = false;
+// What the host last said, heard from the moment the kit loads. The host says it once after the page's hello and on
+// every change, and a page may install long after that first word, when no listener of an installation heard it.
+let heardKeys: boolean | undefined;
+window.eitriPlugin?.on("focus", (data) => {
+  const value = hasKeys(data);
+  if (value !== undefined) heardKeys = value;
+});
 let removeInstallation: (() => void) | undefined;
 let generation = 0;
 let installedRows: Row[] | null = null;
 
 onRemove(() => {
   setCurrent(null);
-  pageHasKeys = true;
+  pageHasKeys = false;
   installedRows = null;
   removeInstallation = undefined;
   // Tickets remain unique so an earlier pending declaration cannot become current again.
@@ -127,7 +135,8 @@ export async function install(opts: InstallOptions): Promise<() => void> {
   installedRows = rows;
 
   let timeoutlen = opts.initial?.timeoutlen ?? 1000;
-  pageHasKeys = opts.initial?.hasKeys ?? true;
+  // The host's word where it was heard, else what the page says it heard, else not the page's.
+  pageHasKeys = heardKeys ?? opts.initial?.hasKeys ?? false;
   let pending = "";
   let pendingEvents: KeyboardEvent[] = [];
   let timer: number | undefined;

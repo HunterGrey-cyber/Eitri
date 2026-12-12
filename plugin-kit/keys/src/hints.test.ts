@@ -66,7 +66,8 @@ function labelRect(label: HTMLElement, size = { width: 20, height: 16 }) {
   return { left, top, right: left + size.width, bottom: top + size.height };
 }
 
-async function start(targets?: () => { el: Element; rank?: number }[], initial?: InstallOptions["initial"]) {
+async function start(targets?: () => { el: Element; rank?: number }[],
+  initial: InstallOptions["initial"] = { timeoutlen: 1000, hasKeys: true }) {
   const run = vi.fn(() => true);
   cleanup = await install({ rows: [], run, targets, initial });
   return run;

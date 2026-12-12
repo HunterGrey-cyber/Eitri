@@ -7,6 +7,8 @@ Check these first:
 - **System:** x86_64 Linux with GTK ≥ 4.14, WebKitGTK 6.0 and glibc ≥ 2.39. Ubuntu 24.04, Debian 13, Fedora 40+,
   RHEL 10 and Arch qualify; Ubuntu 22.04 and Debian 12 are too old.
 - **Neovim ≥ 0.11.** If yours is older, the installer can fetch a private copy for Eitri and leave your own nvim alone.
+  Neovim 0.13 is not fully supported yet: file reload and a few other features may misbehave, and Eitri says so in its
+  top line when it starts with one. Keep 0.12, or set `EITRI_NVIM` to a 0.12 build.
 - **Claude Code** (the `claude` command), installed and set up.
 
 ## Quick install

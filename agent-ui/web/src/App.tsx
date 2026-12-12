@@ -226,6 +226,7 @@ import { PanelErrorBoundary } from "./components/PanelErrorBoundary";
 import { RemoteEnroll } from "./RemoteEnroll";
 import { DeviceList } from "./DeviceList";
 import { RemoteDesk } from "./remoteDesk";
+import { pickedKeyEvent } from "./app/pickedKeys";
 import type { SlashAction } from "./slashCommands";
 import { barePickerCommand, completionSource, settingCommand } from "./slashCommands";
 import { EFFORT_FROM_SETTINGS, effortPicker, modelPicker, parseEffortReply, parseModelReply, settingsChangedWords } from "./slashPicker";
@@ -3120,9 +3121,13 @@ export default function App() {
             setDetail(null);
             setHandoffOpen(false);
           } else closeTransientOverlays(taskScratchTab.current === activeTabRef.current && taskScratchTab.current !== null);
-          // The `/` prompt and the `:` line are this panel's own, like the keys overlay.
-          setSearch(null);
-          setExLine(null);
+          // The `/` prompt and the `:` line are this panel's own, like the keys overlay: the keys leaving close them,
+          // and the keys arriving do not, since a window that sends `open_command_line` ahead of its focus report
+          // (`prefix :` from another module) would otherwise have the line closed as it opens.
+          if (!payload.focused) {
+            setSearch(null);
+            setExLine(null);
+          }
           // Losing focus is a route away from whatever this panel was showing, the bypass prompt included;
           // regaining it is not (this pane's own keydowns are the only thing that answers the prompt, and those
           // never fire while it is unfocused anyway).
@@ -3260,6 +3265,9 @@ export default function App() {
           dropPendingKeys();
           setMode("browse");
           setSearch(null);
+          // An unfinished tab rename ends too: it would keep the keys through the next focus report and leave
+          // the line drawn without them.
+          setRenaming(null);
           setExLine("");
           setLineFocusRequest((n) => n + 1);
           break;
@@ -4387,7 +4395,7 @@ export default function App() {
   /** Ends card mode, the card unanswered, leaving the keys and the cursor where they are: for whatever took the keys
    *  (a tab switch, an overlay, the pane losing focus, a landing). Only refs, setters and the guard, so the listeners
    *  installed once may call it. */
-  function endCardMode() {
+  function endCardMode(keepFocus = false) {
     const held = cardModeRef.current;
     if (held === null) return;
     // An answer still in its after-half belongs to this card mode; it must never fire after it.
@@ -4395,8 +4403,10 @@ export default function App() {
     setCardMode(null);
     // The open reason field must not keep the keys once card mode is gone: outside card mode it is no place for
     // them. A focus something else just took (the reason card mode ended) is left alone.
+    // `keepFocus`: a remote device's question took the keys, and its y/n listener leaves a text field alone, so a
+    // reason being typed stays in its box rather than having its next letters read as that question's answer.
     const box = cardReasonInput(held.card.permissionId);
-    if (box !== null && document.activeElement === box) containerRef.current?.focus({ preventScroll: true });
+    if (!keepFocus && box !== null && document.activeElement === box) containerRef.current?.focus({ preventScroll: true });
   }
 
   /** Something other than a key card mode read -- an arrival, an envelope that took the keys or the view, a key GTK
@@ -4782,7 +4792,7 @@ export default function App() {
     remoteOwnsKeys ||
     mode !== "browse";
   useEffect(() => {
-    if (cardModeCovered) endCardMode();
+    if (cardModeCovered) endCardMode(remoteOwnsKeys);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cardModeCovered, cardEntry]);
   /* And when its card stops waiting: answered here by a click, resolved by the host (another device, the agent), or
@@ -6889,7 +6899,7 @@ export default function App() {
         // ends the walk exactly where a single `j`/`k` onto it would. The walk
         // is `countedStop`, which reads the tree once whatever `times` is (up to `MAX_MOTION_COUNT`)
         // and stops at a boundary, where a step makes no progress (`clampStep` clamps rather than
-        // returning `null` -- the C1c comment below). Its own doc has the measurements.
+        // returning `null`, as the comment below says). Its own doc has the measurements.
         const landing = countedStop(root, cursor, action.delta, times - spentInRow);
         if (landing === null) return;
         const target = landing.stop;
@@ -7905,7 +7915,7 @@ export default function App() {
               const root = containerRef.current;
               root?.focus({ preventScroll: true });
               const keys = operatorRef.current !== null && key.length <= 2 ? [...key] : [key];
-              for (const part of keys) root?.dispatchEvent(new KeyboardEvent("keydown", { key: part, bubbles: true, cancelable: true }));
+              for (const part of keys) root?.dispatchEvent(pickedKeyEvent(part));
             }}
           />
         )}
@@ -7996,7 +8006,7 @@ export default function App() {
         // `[focusRequest, mode]` effect (focusing the textarea whenever `mode === "input"`) had no
         // way to know an overlay was drawn over it. `composerFocusRequest` is bumped from the
         // `inputRequest` effect's pass branch above (which already gates on `overlayOpen`) and from
-        // `resolveKey`'s own `i`/`o`/`A` (C1a, the `"mode"` case above).
+        // `resolveKey`'s own `i`/`o`/`A` (the `"mode"` case above).
         focusRequest={composerFocusRequest}
         caretOnFocus={composerCaret}
         // Only while the box can take a message: a landing on a disabled textarea could not focus it.

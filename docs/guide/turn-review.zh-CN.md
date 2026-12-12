@@ -1,5 +1,5 @@
 [English](turn-review.md) | 简体中文
-<!-- translated-from: turn-review.md sha256=bd53c3e2ffdd6bef2ed47d967c0efa4e66f5be120500d6ef3a5af8fe71796c07 -->
+<!-- translated-from: turn-review.md sha256=6298b423e54a61d81de42bdae22e54eccf050f2a2181def1f973c8dc90588940 -->
 
 # 审阅一个回合
 
@@ -27,7 +27,7 @@ agent 在你的项目上工作之后，回合审阅回答一个问题：在那�
 
 这里的措辞刻意说的是磁盘，而不是谁做了什么。agent 运行的 shell 命令所做的改动，或者你在回合运行期间自己在编辑器里做的改动，没有哪次编辑调用点名它，所以显示为 `?`；这些文件被收在一个折叠的组 `changed outside this tab's edits` 里，按 `Enter` 打开它。只有这些标记才说明归属，而且 `?` 的意思是“没被点名”，不是“不是 agent 做的”。
 
-有些文件没有 hunk 可以展开，它们的那一行会说明原因：`binary`、`too large to snapshot`（超过 8 MiB 的文件不进快照）或 `nested repository, not reviewed`（本身就是一个 git 仓库的目录）。超过 2000 行的补丁不会被截短：这一行会说它太大，给出计数，并提供 `o` 在编辑器里打开这个文件。
+有些文件没有 hunk 可以展开，它们的那一行会说明原因：`binary`、`too large to snapshot`（超过 8 MiB 的文件不进快照）、`nested repository, not reviewed`（本身就是一个 git 仓库的目录）或 `ignored by git, not reviewed`（agent 编辑的文件位于被你的 `.gitignore` 或 `.git/info/exclude` 忽略的目录里，快照从不包含它）。后两种行不显示计数，所以不会被读成“什么都没变”。超过 2000 行的补丁不会被截短：这一行会说它太大，给出计数，并提供 `o` 在编辑器里打开这个文件。
 
 标题行可以带上关于比较有多精确的说明：
 

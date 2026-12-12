@@ -15,7 +15,7 @@
 //!
 //! The CONTROL arm builds a request through `build_create_request` and changes that field.
 //! The TEST arm uses `ClaudeSidecarProvider::create_session`, carrying
-//! the product's unrestricted tool policy and settings tiers selected for its trust.
+//! the product's tool policy (only the `Artifact` tools denied) and settings tiers selected for its trust.
 //! Both arms use their own handshake's prompt choice, including Claude Code's preset and
 //! static panel context when offered, just as product sessions do.
 //!

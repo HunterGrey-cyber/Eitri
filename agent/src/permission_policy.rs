@@ -170,6 +170,8 @@
 
 use crate::project_boundary::{checked_root, Identity};
 use serde_json::Value;
+use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 mod eitri_places;
@@ -333,10 +335,13 @@ pub const ALL_REASONS: &[&str] = &[
     REASON_GIT_ALTERNATES,
     REASON_GIT_DIR_ESCAPES,
     REASON_GIT_DIR_UNREADABLE,
+    REASON_GIT_LOOKUP_FAILED,
     REASON_GIT_DIR_TOO_BIG,
     REASON_GIT_TOO_MUCH_TO_CHECK,
     REASON_GIT_DIR_TOO_MANY_LINKS,
     REASON_GIT_DIR_NOT_THIS_PROJECTS,
+    REASON_GIT_INDEX_UNREADABLE,
+    REASON_GIT_SUBMODULE_NOT_THIS_PROJECTS,
     // The work budget.
     REASON_TOO_MUCH_WORK,
     // Eitri's own places.
@@ -2404,7 +2409,6 @@ const GIT_READ_ONLY_LONG_OPTIONS: &[&str] = &[
     "--no-ext-diff",
     "--no-textconv",
     "--ignore-submodules",
-    "--submodule",
     "--src-prefix",
     "--dst-prefix",
     "--no-prefix",
@@ -2552,10 +2556,17 @@ const REASON_GIT_ALTERNATES: &str = "the repository reads objects from another r
 const REASON_GIT_DIR_ESCAPES: &str = "a symbolic link in the repository's git directory resolves outside both it and \
      the project (or not at all), so git may read outside";
 const REASON_GIT_DIR_UNREADABLE: &str = "the repository's git directory could not be read in full";
+const REASON_GIT_LOOKUP_FAILED: &str =
+    "a file git looks for could not be examined (a failure other than \"not found\"), so which repository git \
+     would use, or what it holds, is not known";
 const REASON_GIT_DIR_TOO_BIG: &str = "the repository's git directory holds too many entries to check";
 const REASON_GIT_TOO_MUCH_TO_CHECK: &str = "the repository has too many submodule git directories to check";
 const REASON_GIT_DIR_TOO_MANY_LINKS: &str =
     "the repository's git directory holds more symbolic links than this policy resolves";
+const REASON_GIT_INDEX_UNREADABLE: &str =
+    "the repository's index could not be read the way git reads it, so which submodules git would enter is not known";
+const REASON_GIT_SUBMODULE_NOT_THIS_PROJECTS: &str =
+    "a submodule's .git or git directory leads outside the project, or its .git names no repository";
 const REASON_GIT_DIR_NOT_THIS_PROJECTS: &str =
     "the project's .git names a repository outside the project that does not \
      name this project back as its linked worktree or submodule";
@@ -2575,35 +2586,30 @@ const REASON_GIT_DIR_NOT_THIS_PROJECTS: &str =
 /// A repository whose own configuration, hooks or object store reach out cards too, for
 /// every subcommand -- see [`repository_runs_nothing_of_its_own`]. What "every uncertainty cards"
 /// means here: a `.git` git would reject, a config git could not parse, a submodule tree too big to
-/// walk -- each is a card, even though git itself would often just fail.
+/// walk, a lookup that fails other than as "not found" ([`is_present`]) -- each is a card, even though git itself
+/// would often just fail.
 ///
-/// **Not seen, and not closed:** a submodule whose git directory is not under `.git/modules/`
-/// (its worktree's `.git` a gitfile naming somewhere else), which the superproject's `git status`
-/// would enter; finding one means reading the index for gitlinks, which this does not do. And the
-/// shell the Bash tool runs may export `GIT_DIR` from the user's own rc files, which this process's
-/// environment does not show.
+/// **Not seen, and not closed:** the shell the Bash tool runs may export `GIT_DIR` from the user's own rc files,
+/// which this process's environment does not show.
 fn git_repository_stays_inside(root: &Path, surroundings: &Surroundings) -> Result<(), &'static str> {
     if surroundings.git_location_from_environment {
         return Err(REASON_GIT_LOCATION_FROM_ENVIRONMENT);
     }
     let dot_git = root.join(".git");
-    if dot_git.symlink_metadata().is_err() {
-        if looks_like_a_git_directory(root) {
+    if !is_present(&dot_git)? {
+        if looks_like_a_git_directory(root)? {
             return Err(REASON_ROOT_IS_A_GIT_DIRECTORY);
         }
         // Every ancestor up to `/`, ignoring the filesystem boundaries and ceiling directories that
         // stop git's own walk: a superset of what git would find, so never an answer git disagrees
         // with in the permissive direction. No repository anywhere is fine -- git then fails, or
         // (`git diff A B`) compares two paths, whose links it shows and never follows (measured).
-        let above = root
-            .ancestors()
-            .skip(1)
-            .any(|dir| dir.join(".git").symlink_metadata().is_ok() || looks_like_a_git_directory(dir));
-        return if above {
-            Err(REASON_GIT_REPOSITORY_ABOVE_ROOT)
-        } else {
-            Ok(())
-        };
+        for dir in root.ancestors().skip(1) {
+            if is_present(&dir.join(".git"))? || looks_like_a_git_directory(dir)? {
+                return Err(REASON_GIT_REPOSITORY_ABOVE_ROOT);
+            }
+        }
+        return Ok(());
     }
     let git_dir = git_dir_named_by(root).ok_or(REASON_DOT_GIT_NOT_A_REPOSITORY)?;
     let common = git_directory_git_accepts(&git_dir).ok_or(REASON_DOT_GIT_NOT_A_REPOSITORY)?;
@@ -2707,11 +2713,31 @@ fn is_a_submodule_checked_out_at(git_dir: &Path, common: &Path, root: &Path) -> 
 /// A bare repository, or a directory inside one: git's `is_git_directory` asks for a `HEAD` and
 /// `objects/` and `refs/` (or a `commondir` naming where they are). Any `HEAD` with any of the
 /// three counts here, which is looser than git and so cards more, never less.
-fn looks_like_a_git_directory(dir: &Path) -> bool {
-    dir.join("HEAD").symlink_metadata().is_ok()
-        && ["objects", "refs", "commondir"]
-            .iter()
-            .any(|name| dir.join(name).symlink_metadata().is_ok())
+fn looks_like_a_git_directory(dir: &Path) -> Result<bool, &'static str> {
+    if !is_present(&dir.join("HEAD"))? {
+        return Ok(false);
+    }
+    for name in ["objects", "refs", "commondir"] {
+        if is_present(&dir.join(name))? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether anything is at `path`, not following a final link. Only "not found" and "not a directory" mean nothing
+/// is there; any other failed lookup (permission denied, an I/O error) leaves it unknown, which cards.
+fn is_present(path: &Path) -> Result<bool, &'static str> {
+    presence(path.symlink_metadata())
+}
+
+fn presence(lookup: std::io::Result<std::fs::Metadata>) -> Result<bool, &'static str> {
+    use std::io::ErrorKind;
+    match lookup {
+        Ok(_) => Ok(true),
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Ok(false),
+        Err(_) => Err(REASON_GIT_LOOKUP_FAILED),
+    }
 }
 
 /// The git directory `<root>/.git` names, canonical: itself when it is a directory, or the
@@ -2826,7 +2852,7 @@ fn read_small_file(path: &Path) -> std::io::Result<Vec<u8>> {
         return Err(std::io::Error::other("out of work"));
     }
     let mut bytes = Vec::new();
-    std::fs::File::open(path)?
+    open_regular_file(path)?
         .take(MAX_GIT_FILE_BYTES + 1)
         .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_GIT_FILE_BYTES {
@@ -2836,6 +2862,21 @@ fn read_small_file(path: &Path) -> std::io::Result<Vec<u8>> {
         return Err(std::io::Error::other("out of work"));
     }
     Ok(bytes)
+}
+
+/// `path` opened for reading only if it is a regular file: opened without blocking, so a FIFO the project put where git
+/// keeps a file cannot hang the thread that pumps permission requests, then refused unless it is a regular file. A
+/// refusal is an error other than "not found", which no caller takes for "absent".
+fn open_regular_file(path: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::other("not a regular file"));
+    }
+    Ok(file)
 }
 
 fn trim_line_ends(bytes: &[u8]) -> &[u8] {
@@ -2953,9 +2994,10 @@ enum Resolution {
     /// 2026-09-28, and the acceptEdits fast path's fallback allowed a
     /// write behind such a directory without examining a link there; that path cards it now, and
     /// [`judge_project_path`] does not call it missing either, since a missing name may be taken for
-    /// a new file. Every other caller answers it exactly as it answers `Missing`, deliberately:
-    /// `Read`'s path cards either way, and a `Bash` argument, a git include or a submodule directory
-    /// is looked up by a program running as this same user, which is refused the same lookup.
+    /// a new file. `Read`'s path cards either way. A `Bash` argument counts it as `Missing`,
+    /// deliberately: the command runs as this same user and receives the same refusal. The git
+    /// repository check (a git include, a submodule directory) cards on it: what git would read
+    /// there is not known.
     Unexaminable,
     /// It would not resolve within the limits above, a link's target would not read, the budget
     /// ran out, or the path ends in a link that leads nowhere.
@@ -3175,29 +3217,33 @@ fn repository_runs_nothing_of_its_own(
     config_files.push(git_dir.join("config.worktree"));
     // The top repository's working tree is the project root, which is where a relative
     // `core.hooksPath` and `core.worktree` resolve and the boundary they must stay inside.
+    let worktrees = RefCell::new(vec![root.to_path_buf()]);
     let scope = ConfigScope {
         root,
         git_dir,
         common,
         home,
         is_top_level: true,
+        worktrees: &worktrees,
     };
     for file in &config_files {
         config_runs_nothing(file, &scope, 0)?;
     }
-    if common.join("objects/info/alternates").symlink_metadata().is_ok() {
+    if is_present(&common.join("objects/info/alternates"))? {
         return Err(REASON_GIT_ALTERNATES);
     }
     hooks_run_nothing_under_a_read(&common.join("hooks"))?;
-    let mut budget = MAX_SUBMODULE_GIT_DIRECTORIES;
     let mut scan = SubmoduleScan {
         root,
         home,
-        walked: common,
-        budget: &mut budget,
+        top: [git_dir, common],
+        budget: MAX_SUBMODULE_GIT_DIRECTORIES,
         entries: &mut entries,
+        listed: BTreeSet::new(),
+        entered: BTreeSet::new(),
     };
-    submodule_git_directories_run_nothing(&common.join("modules"), &mut scan)
+    submodule_git_directories_run_nothing(&common.join("modules"), &mut scan, 0)?;
+    gitlinked_submodules_run_nothing(git_dir, common, &worktrees.into_inner(), &mut scan, 0)
 }
 
 /// How many entries of a repository's git directories are walked before the answer is a card. The
@@ -3256,7 +3302,9 @@ fn git_directory_reads_stay_inside(dir: &Path, root: &Path, entries: &mut usize)
         };
         match resolve(parent, Path::new(name)) {
             Resolution::At(resolved)
-                if resolved.starts_with(dir) || (resolved.starts_with(root) && !resolved.is_dir()) => {}
+                if resolved.starts_with(dir)
+                    || (resolved.starts_with(root)
+                        && std::fs::metadata(&resolved).is_ok_and(|meta| !meta.is_dir())) => {}
             _ => return Err(REASON_GIT_DIR_ESCAPES),
         }
     }
@@ -3266,13 +3314,15 @@ fn git_directory_reads_stay_inside(dir: &Path, root: &Path, entries: &mut usize)
 /// What a config file is read against: the working-tree root a relative `core.hooksPath` and
 /// `core.worktree` resolve to and must stay inside, the git directory and common directory those
 /// paths resolve relative to, and whether this is the top repository (a submodule's config is not
-/// something git writes `core.hooksPath` into, so any there cards).
+/// something git writes `core.hooksPath` into, so any there cards). `worktrees` collects where each
+/// `core.worktree` read (includes followed) resolves: a work tree git may use, whose submodules the caller checks.
 struct ConfigScope<'a> {
     root: &'a Path,
     git_dir: &'a Path,
     common: &'a Path,
     home: Option<&'a Path>,
     is_top_level: bool,
+    worktrees: &'a std::cell::RefCell<Vec<PathBuf>>,
 }
 
 /// Git's own limit (`MAX_INCLUDE_DEPTH`); past it git dies, so here it cards.
@@ -3311,8 +3361,9 @@ fn config_runs_nothing(path: &Path, scope: &ConfigScope, depth: usize) -> Result
             // skips it. Every include read spends from the work budget, which is what stops a
             // fan-out -- 30 includes of 30 includes, four deep, was 810,000 reads.
             match resolve(Path::new("/"), &target) {
-                // As git, running as this same user, is refused the same lookup.
-                Resolution::Missing | Resolution::Unexaminable => {}
+                Resolution::Missing => {}
+                // A lookup that failed otherwise says nothing of what git will read there.
+                Resolution::Unexaminable => return Err(REASON_GIT_CONFIG_UNREADABLE),
                 Resolution::At(target) => config_runs_nothing(&target, scope, depth + 1)?,
                 // Missing HERE says nothing about git's process --
                 // `/proc/self/cwd/x.inc` is this process's cwd, and the root in git's.
@@ -3407,8 +3458,41 @@ fn worktree_stays_inside(value: Option<&[u8]>, scope: &ConfigScope) -> Result<()
         return Err(REASON_GIT_CONFIG_RUNS_A_PROGRAM);
     }
     match resolve_existing(scope.git_dir, Path::new(std::ffi::OsStr::from_bytes(value))) {
-        Some(resolved) if resolved.starts_with(scope.root) => Ok(()),
+        Some(resolved) if resolved.starts_with(scope.root) => {
+            scope.worktrees.borrow_mut().push(resolved);
+            Ok(())
+        }
         _ => Err(REASON_GIT_CONFIG_RUNS_A_PROGRAM),
+    }
+}
+
+/// How long the object ids are, in bytes, in the repository whose own config file is `path`: 32 where its last
+/// `extensions.objectFormat` says `sha256`, 20 where it says `sha1` or nothing, or the file is missing. Git reads the
+/// extension from this file alone, never through an include. `None` for any other value, or a file that will not
+/// read or parse.
+fn object_id_length(path: &Path) -> Option<usize> {
+    let bytes = match read_small_file(path) {
+        Ok(bytes) => bytes,
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            return Some(20)
+        }
+        Err(_) => return None,
+    };
+    let variables = parse_git_config(&bytes)?;
+    let named = variables
+        .iter()
+        .rev()
+        .find(|variable| (variable.section.as_str(), variable.key.as_str()) == ("extensions", "objectformat"));
+    match named.map(|variable| variable.value.as_deref().map(|value| value.to_ascii_lowercase())) {
+        None => Some(20),
+        Some(Some(value)) if value == b"sha1" => Some(20),
+        Some(Some(value)) if value == b"sha256" => Some(32),
+        Some(_) => None,
     }
 }
 
@@ -3507,37 +3591,131 @@ fn hooks_run_nothing_under_a_read(hooks: &Path) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// How many directories under `modules/` are walked before the answer is a card.
+/// How many submodule git directories are checked before the answer is a card.
 const MAX_SUBMODULE_GIT_DIRECTORIES: usize = 1024;
 
-/// What the walk of submodule git directories carries along: the project root, home, the top
-/// repository's common directory as [`git_directory_reads_stay_inside`] walked it (a submodule's
-/// own common directory under it has been walked already), and the two budgets.
+/// How deep the walk under `modules/` and the submodules' own submodules go before the answer is a card: deeper
+/// than any layout git writes, and a bound on the recursion whatever links the project holds.
+const MAX_SUBMODULE_NESTING: usize = 64;
+
+/// What the checks of submodule git directories carry along: the project root, home, the top repository's git
+/// directory and common directory as [`git_directory_reads_stay_inside`] walked them (a submodule's git directory
+/// under either has been walked already), the two budgets, and what has been seen, so that no directory is listed
+/// twice and no submodule entered twice.
 struct SubmoduleScan<'a> {
     root: &'a Path,
     home: Option<&'a Path>,
-    walked: &'a Path,
-    budget: &'a mut usize,
+    top: [&'a Path; 2],
+    budget: usize,
     entries: &'a mut usize,
+    /// Every directory the walk under `modules/` has listed, canonical.
+    listed: BTreeSet<PathBuf>,
+    /// Every submodule entered from an index: its git directory and the work tree it was entered at.
+    entered: BTreeSet<(PathBuf, PathBuf)>,
+}
+
+impl SubmoduleScan<'_> {
+    fn walked(&self, dir: &Path) -> bool {
+        self.top.iter().any(|top| dir.starts_with(top))
+    }
+
+    fn one_more(&mut self) -> Result<(), &'static str> {
+        self.budget = self.budget.checked_sub(1).ok_or(REASON_GIT_TOO_MUCH_TO_CHECK)?;
+        Ok(())
+    }
+}
+
+/// The checks of one submodule git directory `git_dir` (canonical), the repository's own rules: its links
+/// contained, its config (and its common directory's, which its `commondir` may relocate: git reads a submodule's
+/// config and hooks there) allowlisted, no alternates, no hook a read runs, and the git directories under its common
+/// directory's `modules/` checked in turn. Returns the common directory, and the work trees its `core.worktree`
+/// names, which git uses instead of the directory holding the submodule's `.git`.
+fn submodule_git_directory_runs_nothing(
+    git_dir: &Path,
+    scan: &mut SubmoduleScan,
+    depth: usize,
+) -> Result<(PathBuf, Vec<PathBuf>), &'static str> {
+    let common = commondir_of(git_dir)?;
+    // A common directory outside the project and the top repository's git directories is another repository's,
+    // whose objects and refs a submodule's `git status` or `git diff` would read.
+    if !common.starts_with(scan.root) && !scan.walked(&common) {
+        return Err(REASON_GIT_SUBMODULE_NOT_THIS_PROJECTS);
+    }
+    // Contained first, as for the top repository, where the walk of the top repository did not cover it.
+    if !scan.walked(&common) {
+        git_directory_reads_stay_inside(&common, scan.root, scan.entries)?;
+    }
+    if !scan.walked(git_dir) && !git_dir.starts_with(&common) {
+        git_directory_reads_stay_inside(git_dir, scan.root, scan.entries)?;
+    }
+    let worktrees = RefCell::new(Vec::new());
+    let scope = ConfigScope {
+        root: scan.root,
+        git_dir,
+        common: &common,
+        home: scan.home,
+        is_top_level: false,
+        worktrees: &worktrees,
+    };
+    for file in ["config", "config.worktree"] {
+        config_runs_nothing(&common.join(file), &scope, 0)?;
+        if common != git_dir {
+            config_runs_nothing(&git_dir.join(file), &scope, 0)?;
+        }
+    }
+    if is_present(&common.join("objects/info/alternates"))? {
+        return Err(REASON_GIT_ALTERNATES);
+    }
+    hooks_run_nothing_under_a_read(&common.join("hooks"))?;
+    submodule_git_directories_run_nothing(&common.join("modules"), scan, depth + 1)?;
+    Ok((common, worktrees.into_inner()))
 }
 
 /// Every submodule git directory under `dir` (`modules/<name>/`, where a name may hold `/`, and
 /// each one's own nested `modules/`), held to the same config, hook and object-store rules as the
-/// repository. Each one's `commondir` is resolved and its checks applied to the COMMON directory git
-/// reads: a submodule whose `commondir` points at a foreign common
-/// config runs that config's `core.fsmonitor` under the superproject's `git status`. Anything
-/// unresolvable cards. `scan.root` is the project root, the boundary a submodule's `core.worktree`
-/// (git writes `../../../<name>`, back inside the superproject) must stay inside.
-fn submodule_git_directories_run_nothing(dir: &Path, scan: &mut SubmoduleScan) -> Result<(), &'static str> {
+/// repository ([`submodule_git_directory_runs_nothing`]). Every directory below is walked, a git directory's own
+/// included: git uses the git directory a gitfile names without asking whether the directories above it are
+/// repositories, so `modules/a/b` is a submodule's git directory whatever `modules/a` holds. A directory is taken for
+/// one where it holds a `HEAD` or a `config` while no git directory lies between it and the `modules/` the walk
+/// started from (as a submodule's name may hold `/`); below a git directory, where its own `objects/`, `refs/` and
+/// `logs/` are, where it holds a `HEAD` and an `objects` or a `commondir` (looser than git's own test, which a git
+/// directory must pass for git to use it; a `logs/` holds a `HEAD` and a `refs/`, never an `objects`). Anything
+/// unresolvable cards. This walk finds the git directories where git keeps them; the ones git enters are found from
+/// the index ([`gitlinked_submodules_run_nothing`]).
+fn submodule_git_directories_run_nothing(
+    dir: &Path,
+    scan: &mut SubmoduleScan,
+    depth: usize,
+) -> Result<(), &'static str> {
+    if depth > MAX_SUBMODULE_NESTING {
+        return Err(REASON_GIT_TOO_MUCH_TO_CHECK);
+    }
     // `dir` resolved first: `<common>/modules` may itself be a link, and an entry's `..` must be
     // taken physically, as git takes it.
     let dir = match resolve(Path::new("/"), dir) {
         Resolution::At(dir) => dir,
-        Resolution::Missing | Resolution::Unexaminable => return Ok(()),
+        Resolution::Missing => return Ok(()),
+        Resolution::Unexaminable => return Err(REASON_GIT_LOOKUP_FAILED),
         Resolution::ThroughAKernelTree => return Err(REASON_THROUGH_A_KERNEL_TREE),
         Resolution::Refused | Resolution::LinkLeavesTheRoot => return Err(REASON_GIT_CONFIG_UNREADABLE),
     };
+    walk_modules(dir, scan, depth, false)
+}
+
+/// [`submodule_git_directories_run_nothing`] below `dir`, which is canonical: every directory entered from it is
+/// too, a real one as listed and a link's as resolved, so none is resolved again.
+fn walk_modules(dir: PathBuf, scan: &mut SubmoduleScan, depth: usize, in_git_dir: bool) -> Result<(), &'static str> {
+    if depth > MAX_SUBMODULE_NESTING {
+        return Err(REASON_GIT_TOO_MUCH_TO_CHECK);
+    }
+    if !scan.listed.insert(dir.clone()) {
+        return Ok(());
+    }
+    if !spend(WORK_PER_LOOKUP) {
+        return Err(REASON_TOO_MUCH_WORK);
+    }
     let dir = dir.as_path();
+    let loose = !in_git_dir || dir.file_name().is_some_and(|name| name == "modules");
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(e)
@@ -3560,46 +3738,274 @@ fn submodule_git_directories_run_nothing(dir: &Path, scan: &mut SubmoduleScan) -
         // canonical, and so is every directory entered from it.
         let path = match entry.file_type() {
             Ok(file_type) if file_type.is_dir() => entry.path(),
-            Ok(file_type) if file_type.is_symlink() => match resolve_existing(dir, Path::new(&entry.file_name())) {
-                Some(resolved) if resolved.is_dir() => resolved,
-                _ => continue,
+            Ok(file_type) if file_type.is_symlink() => match resolve(dir, Path::new(&entry.file_name())) {
+                Resolution::At(resolved) => match std::fs::metadata(&resolved) {
+                    Ok(meta) if meta.is_dir() => resolved,
+                    Ok(_) => continue,
+                    Err(_) => return Err(REASON_GIT_LOOKUP_FAILED),
+                },
+                Resolution::Missing => continue,
+                Resolution::Unexaminable => return Err(REASON_GIT_LOOKUP_FAILED),
+                Resolution::ThroughAKernelTree => return Err(REASON_THROUGH_A_KERNEL_TREE),
+                Resolution::Refused | Resolution::LinkLeavesTheRoot => return Err(REASON_GIT_CONFIG_UNREADABLE),
             },
-            _ => continue,
+            Ok(_) => continue,
+            Err(_) => return Err(REASON_GIT_LOOKUP_FAILED),
         };
-        *scan.budget = scan.budget.checked_sub(1).ok_or(REASON_GIT_TOO_MUCH_TO_CHECK)?;
-        let is_a_git_dir =
-            path.join("HEAD").symlink_metadata().is_ok() || path.join("config").symlink_metadata().is_ok();
-        if is_a_git_dir {
-            // git reads a submodule's config and hooks from its COMMON directory, which its own
-            // `commondir` may relocate. Resolve it and check there; an unresolvable one cards.
-            let common = commondir_of(&path)?;
-            // Contained first, as for the top repository, when the walk above did not cover it.
-            if !common.starts_with(scan.walked) {
-                git_directory_reads_stay_inside(&common, scan.root, scan.entries)?;
-            }
-            let scope = ConfigScope {
-                root: scan.root,
-                git_dir: &path,
-                common: &common,
-                home: scan.home,
-                is_top_level: false,
-            };
-            for file in ["config", "config.worktree"] {
-                config_runs_nothing(&common.join(file), &scope, 0)?;
-                if common != path {
-                    config_runs_nothing(&path.join(file), &scope, 0)?;
-                }
-            }
-            if common.join("objects/info/alternates").symlink_metadata().is_ok() {
-                return Err(REASON_GIT_ALTERNATES);
-            }
-            hooks_run_nothing_under_a_read(&common.join("hooks"))?;
-            submodule_git_directories_run_nothing(&common.join("modules"), scan)?;
+        let is_a_git_dir = if loose {
+            is_present(&path.join("HEAD"))? || is_present(&path.join("config"))?
         } else {
-            submodule_git_directories_run_nothing(&path, scan)?;
+            is_present(&path.join("HEAD"))?
+                && (is_present(&path.join("objects"))? || is_present(&path.join("commondir"))?)
+        };
+        if is_a_git_dir {
+            scan.one_more()?;
+            submodule_git_directory_runs_nothing(&path, scan, depth + 1)?;
+        }
+        walk_modules(path, scan, depth + 1, (in_git_dir && !loose) || is_a_git_dir)?;
+    }
+    Ok(())
+}
+
+/// Every submodule git's `status` and `diff` enter from the repository whose git directory is `git_dir` (and common
+/// directory `common`), each checked like the repository and then its own submodules in turn. Git enters a submodule
+/// for each gitlink in the index (`git_dir/index`) whose path, under the work tree, holds a `.git` git accepts: a
+/// directory, or a gitfile naming a git directory, anywhere. `worktrees` are where git may take the work tree to be:
+/// the directory the repository's `.git` is in, and each place a `core.worktree` names. A `.git` that leads out of
+/// the project, a gitfile that names no directory, or a git directory outside both the project and the top
+/// repository's git directories cards; so does a gitlink path git itself never writes (`.`, `..`, `.git`, an empty
+/// component).
+fn gitlinked_submodules_run_nothing(
+    git_dir: &Path,
+    common: &Path,
+    worktrees: &[PathBuf],
+    scan: &mut SubmoduleScan,
+    depth: usize,
+) -> Result<(), &'static str> {
+    use std::os::unix::ffi::OsStrExt;
+    if depth > MAX_SUBMODULE_NESTING {
+        return Err(REASON_GIT_TOO_MUCH_TO_CHECK);
+    }
+    let id_length = object_id_length(&common.join("config")).ok_or(REASON_GIT_INDEX_UNREADABLE)?;
+    let gitlinks = gitlinks_in(&git_dir.join("index"), id_length)?;
+    for link in &gitlinks {
+        if link
+            .split(|b| *b == b'/')
+            .any(|part| part.is_empty() || part == b"." || part == b".." || part.eq_ignore_ascii_case(b".git"))
+        {
+            return Err(REASON_GIT_SUBMODULE_NOT_THIS_PROJECTS);
+        }
+        let link = Path::new(std::ffi::OsStr::from_bytes(link));
+        for worktree in worktrees {
+            // The submodule's work tree as git reaches it, then its `.git`, each followed as git follows it.
+            let found = |base: &Path, path: &Path| match resolve(base, path) {
+                Resolution::At(found) if found.starts_with(scan.root) => Ok(Some(found)),
+                Resolution::Missing => Ok(None),
+                Resolution::Unexaminable => Err(REASON_GIT_LOOKUP_FAILED),
+                Resolution::ThroughAKernelTree => Err(REASON_THROUGH_A_KERNEL_TREE),
+                _ => Err(REASON_GIT_SUBMODULE_NOT_THIS_PROJECTS),
+            };
+            let Some(checked_out) = found(worktree, link)? else {
+                continue;
+            };
+            let Some(dot_git) = found(&checked_out, Path::new(".git"))? else {
+                continue;
+            };
+            let meta = std::fs::metadata(&dot_git).map_err(|_| REASON_GIT_LOOKUP_FAILED)?;
+            let submodule = if meta.is_dir() {
+                dot_git
+            } else if meta.is_file() {
+                let bytes = read_small_file(&dot_git).map_err(|_| REASON_GIT_SUBMODULE_NOT_THIS_PROJECTS)?;
+                let named = bytes
+                    .strip_prefix(b"gitdir: ")
+                    .map(trim_line_ends)
+                    .filter(|named| !named.is_empty())
+                    .ok_or(REASON_GIT_SUBMODULE_NOT_THIS_PROJECTS)?;
+                // Relative to the directory the gitfile was named in, as git reads it.
+                match resolve(&checked_out, Path::new(std::ffi::OsStr::from_bytes(named))) {
+                    Resolution::At(found) if std::fs::metadata(&found).is_ok_and(|meta| meta.is_dir()) => found,
+                    Resolution::Unexaminable => return Err(REASON_GIT_LOOKUP_FAILED),
+                    Resolution::ThroughAKernelTree => return Err(REASON_THROUGH_A_KERNEL_TREE),
+                    _ => return Err(REASON_GIT_SUBMODULE_NOT_THIS_PROJECTS),
+                }
+            } else {
+                return Err(REASON_GIT_SUBMODULE_NOT_THIS_PROJECTS);
+            };
+            if !submodule.starts_with(scan.root) && !scan.walked(&submodule) {
+                return Err(REASON_GIT_SUBMODULE_NOT_THIS_PROJECTS);
+            }
+            if !scan.entered.insert((submodule.clone(), checked_out.clone())) {
+                continue;
+            }
+            scan.one_more()?;
+            let (submodule_common, mut nested) = submodule_git_directory_runs_nothing(&submodule, scan, depth + 1)?;
+            nested.insert(0, checked_out);
+            nested.sort();
+            nested.dedup();
+            gitlinked_submodules_run_nothing(&submodule, &submodule_common, &nested, scan, depth + 1)?;
         }
     }
     Ok(())
+}
+
+/// The largest index read; a larger one cards.
+const MAX_INDEX_BYTES: u64 = 64 << 20;
+
+/// The longest path an index entry may name here (Linux's `PATH_MAX`); a longer one cards. Bounds what a version 4
+/// index's prefix compression can make the parse copy.
+const MAX_INDEX_PATH_BYTES: usize = 4096;
+
+/// The paths of the gitlinks (mode `160000`) in the index file `index`, read as git reads it with `id_length`-byte
+/// object ids: versions 2, 3 and 4, the entries, then the extensions up to the checksum. Nothing there (no index)
+/// is no gitlink. The index is read whole only where the work budget allows it: two units per KiB, for the two
+/// parses of bytes read once. Read again with the other id length too, and what that finds added, where it reads
+/// cleanly. A split index (the `link` extension: the entries in its shared half are not read here), an index git
+/// would read from offsets (`EOIE`, `IEOT`), a version git does not write, an entry or extension that runs past the
+/// checksum, a name length that disagrees with the name, a path longer than [`MAX_INDEX_PATH_BYTES`], or anything
+/// left over cards: git then reads another index than this one, or none.
+fn gitlinks_in(index: &Path, id_length: usize) -> Result<Vec<Vec<u8>>, &'static str> {
+    use std::io::Read;
+    let file = match open_regular_file(index) {
+        Ok(file) => file,
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            return Ok(Vec::new())
+        }
+        Err(_) => return Err(REASON_GIT_INDEX_UNREADABLE),
+    };
+    let size = file.metadata().map_err(|_| REASON_GIT_INDEX_UNREADABLE)?.len();
+    if size > MAX_INDEX_BYTES || !spend(WORK_PER_FILE + 2 * (size / 1024) as usize) {
+        return Err(REASON_GIT_INDEX_UNREADABLE);
+    }
+    let mut bytes = Vec::with_capacity(size as usize);
+    file.take(MAX_INDEX_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| REASON_GIT_INDEX_UNREADABLE)?;
+    // Git loading the index in threads looks for `EOIE` at a fixed place before the checksum, not by walking the
+    // extensions, and then reads the entries and extensions from the offsets it gives: an `EOIE` there, inside
+    // another extension or not, cards.
+    if [20, 32].into_iter().any(|id| {
+        bytes
+            .len()
+            .checked_sub(id + 32)
+            .is_some_and(|at| bytes.get(at..at + 4) == Some(b"EOIE".as_slice()))
+    }) {
+        return Err(REASON_GIT_INDEX_UNREADABLE);
+    }
+    let mut gitlinks = parse_index(&bytes, id_length).ok_or(REASON_GIT_INDEX_UNREADABLE)?;
+    let other = if id_length == 20 { 32 } else { 20 };
+    if let Some(more) = parse_index(&bytes, other) {
+        gitlinks.extend(more);
+        gitlinks.sort();
+        gitlinks.dedup();
+    }
+    Ok(gitlinks)
+}
+
+/// An index file's gitlink paths, read with `id_length`-byte object ids, or `None` where it does not read cleanly
+/// ([`gitlinks_in`]). Each entry: 40 bytes of stat data (the mode at 24), the object id, 16 bits of flags (the
+/// name's length in the low 12, and from version 3 a second 16 bits where bit 14 says so), then the path: in
+/// versions 2 and 3 NUL-padded to a multiple of 8 bytes from the entry's start, in version 4 the previous path less
+/// a varint count of its last bytes, then a NUL-terminated rest.
+fn parse_index(bytes: &[u8], id_length: usize) -> Option<Vec<Vec<u8>>> {
+    let be32 = |at: usize| -> Option<u32> { Some(u32::from_be_bytes(bytes.get(at..at + 4)?.try_into().ok()?)) };
+    let end = bytes.len().checked_sub(id_length)?;
+    if bytes.get(..4)? != b"DIRC" || end < 12 {
+        return None;
+    }
+    let version = be32(4)?;
+    if !(2..=4).contains(&version) {
+        return None;
+    }
+    let count = be32(8)? as usize;
+    let mut at = 12;
+    let mut path: Vec<u8> = Vec::new();
+    let mut gitlinks = Vec::new();
+    for _ in 0..count {
+        let start = at;
+        let mode = be32(start + 24)?;
+        let flags_at = start + 40 + id_length;
+        let flags = u16::from_be_bytes(bytes.get(flags_at..flags_at + 2)?.try_into().ok()?);
+        at = flags_at + 2;
+        if flags & 0x4000 != 0 {
+            if version < 3 {
+                return None;
+            }
+            at += 2;
+        }
+        let named = usize::from(flags & 0x0FFF);
+        if version == 4 {
+            // Git takes the whole name's length from the flags (the rest's end only for 0xFFF) and the entry's end
+            // from that length, so a NUL inside the rest must not end it here: what follows would be read as other
+            // entries than git reads.
+            let (strip, used) = index_varint(bytes.get(at..end)?)?;
+            at += used;
+            path.truncate(path.len().checked_sub(strip)?);
+            let rest = bytes.get(at..end)?;
+            let added = if named < 0x0FFF {
+                named.checked_sub(path.len())?
+            } else {
+                rest.iter().position(|b| *b == 0)?
+            };
+            if *rest.get(added)? != 0 {
+                return None;
+            }
+            path.extend_from_slice(&rest[..added]);
+            at += added + 1;
+        } else {
+            let rest = bytes.get(at..end)?;
+            let length = if named < 0x0FFF {
+                named
+            } else {
+                rest.iter().position(|b| *b == 0)?
+            };
+            path = rest.get(..length)?.to_vec();
+            at = start + ((at - start + length + 8) & !7);
+        }
+        if at > end || path.len() > MAX_INDEX_PATH_BYTES {
+            return None;
+        }
+        match mode & 0o170000 {
+            // A sparse index's directory entry stands for entries not listed here.
+            0o040000 => return None,
+            0o160000 if gitlinks.len() == MAX_SUBMODULE_GIT_DIRECTORIES => return None,
+            0o160000 => gitlinks.push(path.clone()),
+            _ => {}
+        }
+    }
+    while at < end {
+        let signature = bytes.get(at..at + 4)?;
+        // An extension whose name starts with a lowercase letter is one git must understand to read the index (a
+        // split index's `link`, whose shared half is not read here; a sparse index's `sdir`). `EOIE` and `IEOT`: git
+        // loading the index in threads (`index.threads` in the person's own config) reads the entries from the
+        // offsets they give, which need not be the ones read here; git writes neither unless asked.
+        if signature[0].is_ascii_lowercase() || matches!(signature, b"EOIE" | b"IEOT") {
+            return None;
+        }
+        let size = be32(at + 4)? as usize;
+        at = at.checked_add(8)?.checked_add(size)?;
+        if at > end {
+            return None;
+        }
+    }
+    (at == end).then_some(gitlinks)
+}
+
+/// Git's index varint (`decode_varint`): seven bits a byte, high bit set on all but the last, each continuation adding
+/// one. The value and the bytes it took; `None` past the input or on overflow.
+fn index_varint(bytes: &[u8]) -> Option<(usize, usize)> {
+    let mut value = usize::from(bytes.first()? & 127);
+    let mut used = 1;
+    while bytes[used - 1] & 128 != 0 {
+        let byte = *bytes.get(used)?;
+        value = value.checked_add(1)?.checked_mul(128)? + usize::from(byte & 127);
+        used += 1;
+    }
+    Some((value, used))
 }
 
 /// One variable a git config file sets, named as git compares names: section and key lowercased.
@@ -6353,6 +6759,34 @@ mod tests {
         assert_eq!(bash("git log -p", &project), PermissionVerdict::AllowWithoutAsking);
     }
 
+    /// A root whose `.git` cannot be looked up (here the root itself may not be searched) is not a root without one:
+    /// whether git stops there or walks past it cannot be told, so a git call cards.
+    #[test]
+    fn a_dot_git_that_cannot_be_examined_cards() {
+        let ws = Workspace::new();
+        let input = json!({ "command": "git log" });
+        let surroundings = Surroundings {
+            home: None,
+            who: me(),
+            git_location_from_environment: false,
+            work_budget: MAX_WORK_PER_CLASSIFICATION,
+        };
+        assert!(
+            !classify_in("Bash", &input, ws.path(), &surroundings).needs_a_human(),
+            "the positive control"
+        );
+        chmod(ws.path(), 0o600);
+        let _restore = RestoreMode(ws.path().to_path_buf());
+        let lookup = ws.path().join(".git").symlink_metadata();
+        if !matches!(&lookup, Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied) {
+            eprintln!("skipped: this process can search a mode-0600 directory");
+            return;
+        }
+        let got = classify_in("Bash", &input, ws.path(), &surroundings);
+        assert_eq!(got.reason, REASON_GIT_LOOKUP_FAILED);
+        assert!(got.needs_a_human());
+    }
+
     /// Git accepts a `.git` directory only if it really is one; otherwise it keeps walking up
     /// (measured 2026-09-28: an empty `.git`, a `HEAD` alone, `objects/` mode 000 and a garbage
     /// `HEAD` each made `git rev-parse --show-toplevel` answer the repository ABOVE). So a `.git` at
@@ -6679,6 +7113,40 @@ mod tests {
         assert!(classify_in("Bash", &status, ws.path(), &surroundings).needs_a_human());
     }
 
+    /// An include whose path cannot be looked up (a directory on the way that may not be searched) cards: what git would
+    /// read there is not known.
+    #[test]
+    fn a_config_include_that_cannot_be_examined_cards() {
+        let ws = Workspace::new();
+        let surroundings = Surroundings {
+            home: None,
+            who: me(),
+            git_location_from_environment: false,
+            work_budget: MAX_WORK_PER_CLASSIFICATION,
+        };
+        let status = json!({ "command": "git status" });
+        let locked = ws.path().join("locked");
+        ws.write("locked/x.inc", "[user]\n\tname = a\n");
+        ws.write(
+            ".git/config",
+            format!("[include]\n\tpath = {}\n", locked.join("x.inc").display()),
+        );
+        assert!(
+            !classify_in("Bash", &status, ws.path(), &surroundings).needs_a_human(),
+            "the positive control"
+        );
+        chmod(&locked, 0o600);
+        let _restore = RestoreMode(locked.clone());
+        let lookup = locked.join("x.inc").symlink_metadata();
+        if !matches!(&lookup, Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied) {
+            eprintln!("skipped: this process can search a mode-0600 directory");
+            return;
+        }
+        let got = classify_in("Bash", &status, ws.path(), &surroundings);
+        assert_eq!(got.reason, REASON_GIT_CONFIG_UNREADABLE);
+        assert!(got.needs_a_human());
+    }
+
     /// Per-process links must card in a path git reads as well as one the
     /// call names. `include.path = /proc/self/cwd/<name>` is looked up in THIS process's cwd, where
     /// nothing has that name, so the include was skipped as missing and `git status` allowed -- while
@@ -6931,6 +7399,432 @@ mod tests {
             PermissionVerdict::AskTheUser,
             "empty commondir"
         );
+    }
+
+    /// Git uses the git directory a submodule's gitfile names without asking whether the directories above it are
+    /// repositories, so one nested inside another submodule's git directory (`.git/modules/a/b` beside
+    /// `.git/modules/a/config`, or deeper, under its `objects/`) is checked like any other.
+    #[test]
+    fn a_submodule_git_directory_nested_in_another_cards_like_any_other() {
+        for hidden in ["a/b", "a/objects/zz", "a/b/c/d"] {
+            let ws = Workspace::new();
+            ws.write(".git/modules/a/config", "[core]\n\tbare = false\n");
+            ws.write(".git/modules/a/HEAD", "ref: refs/heads/main\n");
+            fabricate_git_dir(&ws.path().join(".git/modules").join(hidden));
+            assert_eq!(
+                bash("git status", ws.path()),
+                PermissionVerdict::AllowWithoutAsking,
+                "{hidden}: inert"
+            );
+            ws.write(
+                &format!(".git/modules/{hidden}/config"),
+                "[core]\n\tfsmonitor = ./fsm.sh\n",
+            );
+            assert_eq!(bash("git status", ws.path()), PermissionVerdict::AskTheUser, "{hidden}");
+        }
+    }
+
+    const GITLINK: u32 = 0o160000;
+    const REGULAR: u32 = 0o100644;
+
+    /// An index file as git writes it, in `version` 2, 3 or 4 (path prefixes compressed), with `hash_len`-byte object
+    /// ids, the extensions given and a zero checksum (what `index.skipHash` writes).
+    fn index_file(entries: &[(&str, u32)], version: u32, hash_len: usize, extensions: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
+        fn varint(mut value: usize) -> Vec<u8> {
+            let mut out = vec![(value & 127) as u8];
+            loop {
+                value >>= 7;
+                if value == 0 {
+                    break;
+                }
+                value -= 1;
+                out.insert(0, 128 | (value & 127) as u8);
+            }
+            out
+        }
+        let mut out = b"DIRC".to_vec();
+        out.extend(version.to_be_bytes());
+        out.extend((entries.len() as u32).to_be_bytes());
+        let mut previous = "";
+        for (path, mode) in entries {
+            let start = out.len();
+            out.extend([0u8; 24]);
+            out.extend(mode.to_be_bytes());
+            out.extend([0u8; 12]);
+            out.extend(std::iter::repeat_n(0x11u8, hash_len));
+            out.extend((path.len().min(0xFFF) as u16).to_be_bytes());
+            if version == 4 {
+                let common = previous.bytes().zip(path.bytes()).take_while(|(a, b)| a == b).count();
+                out.extend(varint(previous.len() - common));
+                out.extend(&path.as_bytes()[common..]);
+                out.push(0);
+            } else {
+                out.extend(path.as_bytes());
+                let used = out.len() - start;
+                out.resize(start + ((used + 8) & !7), 0);
+            }
+            previous = path;
+        }
+        for (signature, data) in extensions {
+            out.extend(*signature);
+            out.extend((data.len() as u32).to_be_bytes());
+            out.extend(*data);
+        }
+        out.extend(std::iter::repeat_n(0u8, hash_len));
+        out
+    }
+
+    /// A project whose index lists `vendor/x` as a submodule (a gitlink), checked out with `vendor/x/.git` a gitfile
+    /// naming `gitdir`, a git directory whose config is `config`.
+    fn gitlinked(index: Vec<u8>, gitdir: &str, config: &str) -> Workspace {
+        let ws = Workspace::new();
+        ws.write(".git/index", index);
+        ws.write("vendor/x/.git", format!("gitdir: {gitdir}\n"));
+        let named = ws.path().join("vendor/x").join(gitdir);
+        fabricate_git_dir(&named);
+        std::fs::write(named.join("config"), config).unwrap();
+        ws
+    }
+
+    /// Git's `status` and `diff` enter every submodule the index lists (a gitlink) whose work tree holds a `.git`,
+    /// wherever the git directory that `.git` names is: under `.git/modules/`, elsewhere in the project, or the work
+    /// tree's own `.git` directory. Each one is held to the repository's rules, its own submodules too; one outside
+    /// the project, or an index this cannot read, cards.
+    #[test]
+    fn a_gitlinked_submodule_is_checked_wherever_its_git_directory_is() {
+        const HOSTILE: &str = "[core]\n\tfsmonitor = ./fsm.sh\n";
+        const INERT: &str = "[core]\n\tbare = false\n";
+        let entries = [("src/main.rs", REGULAR), ("vendor/w", REGULAR), ("vendor/x", GITLINK)];
+        for version in [2, 3, 4] {
+            for gitdir in ["../../hidden", "../../.git/elsewhere/x", "../../.git/modules/x"] {
+                let ws = gitlinked(index_file(&entries, version, 20, &[]), gitdir, INERT);
+                assert_eq!(
+                    bash("git status", ws.path()),
+                    PermissionVerdict::AllowWithoutAsking,
+                    "v{version} {gitdir}: inert"
+                );
+                let ws = gitlinked(index_file(&entries, version, 20, &[]), gitdir, HOSTILE);
+                assert_eq!(
+                    bash("git status", ws.path()),
+                    PermissionVerdict::AskTheUser,
+                    "v{version} {gitdir}"
+                );
+                assert_eq!(
+                    bash("git diff", ws.path()),
+                    PermissionVerdict::AskTheUser,
+                    "v{version} {gitdir}"
+                );
+            }
+        }
+        // A SHA-256 repository's index.
+        let ws = gitlinked(index_file(&entries, 2, 32, &[]), "../../hidden", HOSTILE);
+        ws.write(
+            ".git/config",
+            "[core]\n\trepositoryformatversion = 1\n[extensions]\n\tobjectformat = sha256\n",
+        );
+        assert_eq!(bash("git status", ws.path()), PermissionVerdict::AskTheUser, "sha256");
+
+        // The work tree's own `.git` directory.
+        let ws = Workspace::new();
+        ws.write(".git/index", index_file(&entries, 2, 20, &[]));
+        fabricate_git_dir(&ws.path().join("vendor/x/.git"));
+        assert_eq!(
+            bash("git status", ws.path()),
+            PermissionVerdict::AllowWithoutAsking,
+            "embedded, inert"
+        );
+        ws.write("vendor/x/.git/config", HOSTILE);
+        assert_eq!(bash("git status", ws.path()), PermissionVerdict::AskTheUser, "embedded");
+
+        // Not checked out: git enters nothing.
+        let ws = Workspace::new();
+        ws.write(".git/index", index_file(&entries, 2, 20, &[]));
+        assert_eq!(
+            bash("git status", ws.path()),
+            PermissionVerdict::AllowWithoutAsking,
+            "not checked out"
+        );
+
+        // The submodule's own submodule, listed in its own index.
+        let ws = gitlinked(index_file(&entries, 2, 20, &[]), "../../hidden", INERT);
+        ws.write("hidden/index", index_file(&[("deep", GITLINK)], 2, 20, &[]));
+        ws.write("vendor/x/deep/.git", "gitdir: ../../../hidden2\n");
+        fabricate_git_dir(&ws.path().join("hidden2"));
+        assert_eq!(
+            bash("git status", ws.path()),
+            PermissionVerdict::AllowWithoutAsking,
+            "nested, inert"
+        );
+        ws.write("hidden2/config", HOSTILE);
+        assert_eq!(bash("git status", ws.path()), PermissionVerdict::AskTheUser, "nested");
+
+        // A git directory outside the project.
+        let outside = Outside::new();
+        fabricate_git_dir(&outside.dir.join("repo"));
+        let ws = Workspace::new();
+        ws.write(".git/index", index_file(&entries, 2, 20, &[]));
+        ws.write(
+            "vendor/x/.git",
+            format!("gitdir: {}\n", outside.dir.join("repo").display()),
+        );
+        assert_eq!(
+            bash("git status", ws.path()),
+            PermissionVerdict::AskTheUser,
+            "outside the project"
+        );
+
+        // An index this cannot read the way git does: a split index (its shared half unread), a version git does not
+        // write, a truncated one.
+        for (what, index) in [
+            ("split", index_file(&entries, 2, 20, &[(b"link", &[0u8; 20])])),
+            ("version 5", index_file(&entries, 5, 20, &[])),
+            ("truncated", index_file(&entries, 2, 20, &[])[..60].to_vec()),
+        ] {
+            let ws = Workspace::new();
+            ws.write(".git/index", index);
+            assert_eq!(bash("git status", ws.path()), PermissionVerdict::AskTheUser, "{what}");
+        }
+        // An optional extension git skips is skipped.
+        let ws = Workspace::new();
+        ws.write(".git/index", index_file(&entries, 2, 20, &[(b"TREE", b"0 1 0\n")]));
+        assert_eq!(
+            bash("git status", ws.path()),
+            PermissionVerdict::AllowWithoutAsking,
+            "TREE"
+        );
+    }
+
+    /// One index entry with 20-byte ids as git lays it out up to its name: stat data with `mode`, an id, `flags`, then
+    /// `tail` (the name, and in version 4 its varint first).
+    fn index_entry(mode: u32, flags: u16, tail: &[u8]) -> Vec<u8> {
+        let mut out = vec![0u8; 24];
+        out.extend(mode.to_be_bytes());
+        out.extend([0u8; 12]);
+        out.extend([0x11u8; 20]);
+        out.extend(flags.to_be_bytes());
+        out.extend(tail);
+        out
+    }
+
+    /// A version 4 index git reads as a file `a\0...` and the gitlink `vendor/x`: git takes a name's length from the
+    /// entry's flags, so the first name runs past its NUL. Read up to the NUL instead, the same bytes are two plain
+    /// files and an unknown extension, with no gitlink.
+    fn index_hiding_a_gitlink_behind_a_nul() -> Vec<u8> {
+        let real_second = index_entry(GITLINK, 8, &[]);
+        let fake_second = index_entry(REGULAR, 1, b"\x00y\x00");
+        let mut name = b"a\0".to_vec();
+        name.extend(&fake_second);
+        name.extend(b"ZZZZ");
+        let gitlink_varint_and_name = 1 + 8 + 1;
+        name.extend(((1 + real_second.len() + gitlink_varint_and_name) as u32).to_be_bytes());
+        assert!(name.len() < 128, "one varint byte");
+        let mut first_tail = vec![0u8];
+        first_tail.extend(&name);
+        first_tail.push(0);
+        let mut second_tail = vec![name.len() as u8];
+        second_tail.extend(b"vendor/x\0");
+        let mut out = b"DIRC".to_vec();
+        out.extend(4u32.to_be_bytes());
+        out.extend(2u32.to_be_bytes());
+        out.extend(index_entry(REGULAR, name.len() as u16, &first_tail));
+        out.extend(index_entry(GITLINK, 8, &second_tail));
+        out.extend([0u8; 20]);
+        out
+    }
+
+    /// An index that reads one way here and another way in git cards, and so does one this will not read in full.
+    #[test]
+    fn an_index_git_would_read_otherwise_cards() {
+        const HOSTILE: &str = "[core]\n\tfsmonitor = ./fsm.sh\n";
+        let entries = [("src/main.rs", REGULAR), ("vendor/x", GITLINK)];
+        let ws = gitlinked(index_hiding_a_gitlink_behind_a_nul(), "../../hidden", HOSTILE);
+        assert_eq!(
+            bash("git status", ws.path()),
+            PermissionVerdict::AskTheUser,
+            "a NUL inside a v4 name"
+        );
+        // Where git is installed, it reads the gitlink from the same bytes.
+        if let Ok(listed) = std::process::Command::new("git")
+            .arg("--git-dir")
+            .arg(ws.path().join(".git"))
+            .args(["ls-files", "-s"])
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            && listed.status.success()
+        {
+            let listed = String::from_utf8_lossy(&listed.stdout);
+            assert!(listed.contains("160000") && listed.contains("vendor/x"), "{listed}");
+        }
+        for (what, index) in [
+            ("EOIE", index_file(&entries, 2, 20, &[(b"EOIE", &[0u8; 24])])),
+            ("IEOT", index_file(&entries, 2, 20, &[(b"IEOT", &[0u8; 12])])),
+            ("EOIE inside another extension", {
+                let mut payload = vec![0u8; 40];
+                payload.extend(b"EOIE");
+                payload.extend(24u32.to_be_bytes());
+                payload.extend([0u8; 24]);
+                index_file(&entries, 2, 20, &[(b"ZZZZ", &payload)])
+            }),
+            ("v4 name length", {
+                let mut index = index_file(&entries, 4, 20, &[]);
+                // The second entry's flags (12 + 62 + varint 1 + "src/main.rs\0" 12, then 60 bytes in): say 9, not 8.
+                let flags_at = 12 + 62 + 1 + 12 + 60;
+                index[flags_at + 1] = 9;
+                index
+            }),
+        ] {
+            let ws = Workspace::new();
+            ws.write(".git/index", index);
+            assert_eq!(bash("git status", ws.path()), PermissionVerdict::AskTheUser, "{what}");
+        }
+        let long = format!("{}/x", "d".repeat(5000));
+        let ws = Workspace::new();
+        ws.write(".git/index", index_file(&[(long.as_str(), REGULAR)], 2, 20, &[]));
+        assert_eq!(
+            bash("git status", ws.path()),
+            PermissionVerdict::AskTheUser,
+            "a path past PATH_MAX"
+        );
+    }
+
+    /// What git reads besides the plain entries, and what the index or a submodule may point at: a sparse index (its
+    /// `sdir` extension, a directory entry), a submodule's common directory outside the project, a FIFO where the
+    /// index is, more gitlinks than are checked, and a `--submodule` diff, which enters submodules the index does not
+    /// list (a gitlink only in history). An inert SHA-256 repository and version 3's extended flags read as git reads
+    /// them.
+    #[test]
+    fn what_else_git_reads_from_the_index_and_submodules_cards() {
+        const HOSTILE: &str = "[core]\n\tfsmonitor = ./fsm.sh\n";
+        const INERT: &str = "[core]\n\tbare = false\n";
+        let entries = [("src/main.rs", REGULAR), ("vendor/x", GITLINK)];
+        for (what, index) in [
+            ("sdir", index_file(&entries, 2, 20, &[(b"sdir", &[])])),
+            (
+                "a sparse directory entry",
+                index_file(&[("vendor/", 0o040000)], 2, 20, &[]),
+            ),
+        ] {
+            let ws = Workspace::new();
+            ws.write(".git/index", index);
+            assert_eq!(bash("git status", ws.path()), PermissionVerdict::AskTheUser, "{what}");
+        }
+
+        let outside = Outside::new();
+        fabricate_git_dir(&outside.dir.join("repo"));
+        let ws = gitlinked(index_file(&entries, 2, 20, &[]), "../../hidden", INERT);
+        assert_eq!(
+            bash("git status", ws.path()),
+            PermissionVerdict::AllowWithoutAsking,
+            "inert"
+        );
+        ws.write("hidden/commondir", format!("{}\n", outside.dir.join("repo").display()));
+        assert_eq!(
+            bash("git status", ws.path()),
+            PermissionVerdict::AskTheUser,
+            "commondir outside, gitlinked"
+        );
+        let ws = Workspace::new();
+        fabricate_git_dir(&ws.path().join(".git/modules/x"));
+        ws.write(
+            ".git/modules/x/commondir",
+            format!("{}\n", outside.dir.join("repo").display()),
+        );
+        assert_eq!(
+            bash("git status", ws.path()),
+            PermissionVerdict::AskTheUser,
+            "commondir outside, under modules"
+        );
+
+        let ws = Workspace::new();
+        let fifo = std::ffi::CString::new(ws.path().join(".git/index").as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: a valid NUL-terminated path that outlives the call.
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        assert_eq!(
+            bash("git status", ws.path()),
+            PermissionVerdict::AskTheUser,
+            "a FIFO index, without hanging"
+        );
+
+        let names: Vec<String> = (0..1025).map(|i| format!("m/{i:04}")).collect();
+        let many: Vec<(&str, u32)> = names.iter().map(|name| (name.as_str(), GITLINK)).collect();
+        let ws = Workspace::new();
+        ws.write(".git/index", index_file(&many, 2, 20, &[]));
+        assert_eq!(
+            bash("git status", ws.path()),
+            PermissionVerdict::AskTheUser,
+            "1,025 gitlinks"
+        );
+
+        let ws = Workspace::new();
+        assert_eq!(bash("git diff", ws.path()), PermissionVerdict::AllowWithoutAsking);
+        for command in [
+            "git diff --submodule=diff",
+            "git show --submodule=log HEAD",
+            "git log -p --submodule",
+        ] {
+            assert_eq!(bash(command, ws.path()), PermissionVerdict::AskTheUser, "{command}");
+        }
+
+        let ws = gitlinked(index_file(&entries, 2, 32, &[]), "../../hidden", INERT);
+        ws.write(
+            ".git/config",
+            "[core]\n\trepositoryformatversion = 1\n[extensions]\n\tobjectformat = sha256\n",
+        );
+        assert_eq!(
+            bash("git status", ws.path()),
+            PermissionVerdict::AllowWithoutAsking,
+            "sha256, inert"
+        );
+
+        // Version 3, the gitlink's entry with extended flags (two more bytes before the name, padding after).
+        let mut index = b"DIRC".to_vec();
+        index.extend(3u32.to_be_bytes());
+        index.extend(1u32.to_be_bytes());
+        let mut tail = vec![0x20, 0x00];
+        tail.extend(b"vendor/x");
+        let entry = index_entry(GITLINK, 0x4000 | 8, &tail);
+        let padded = (entry.len() + 8) & !7;
+        index.extend(&entry);
+        index.extend(std::iter::repeat_n(0u8, padded - entry.len()));
+        index.extend([0u8; 20]);
+        for (config, verdict) in [
+            (INERT, PermissionVerdict::AllowWithoutAsking),
+            (HOSTILE, PermissionVerdict::AskTheUser),
+        ] {
+            let ws = gitlinked(index.clone(), "../../hidden", config);
+            assert_eq!(bash("git status", ws.path()), verdict, "v3 extended flags, {config:?}");
+        }
+    }
+
+    /// Submodules as git leaves them after small fetches, with loose objects in every `objects/<xx>`, are walked
+    /// within the work budget: four of them read without a card.
+    #[test]
+    fn submodule_git_directories_with_loose_objects_stay_within_the_work_budget() {
+        let ws = Workspace::new();
+        for sub in 0..4 {
+            let git_dir = ws.path().join(format!(".git/modules/libs/s{sub}"));
+            fabricate_git_dir(&git_dir);
+            std::fs::write(git_dir.join("config"), "[core]\n\tbare = false\n").unwrap();
+            for xx in 0..256 {
+                let dir = git_dir.join(format!("objects/{xx:02x}"));
+                std::fs::create_dir_all(&dir).unwrap();
+                for n in 0..2 {
+                    std::fs::write(dir.join(format!("{n:038x}")), "x").unwrap();
+                }
+            }
+            for dir in [
+                "refs/remotes/origin",
+                "logs/refs/heads",
+                "info",
+                "objects/pack",
+                "objects/info",
+            ] {
+                std::fs::create_dir_all(git_dir.join(dir)).unwrap();
+            }
+            std::fs::write(git_dir.join("logs/HEAD"), "0 1 t <t@t> 0 +0000\tclone\n").unwrap();
+        }
+        assert_eq!(bash("git status", ws.path()), PermissionVerdict::AllowWithoutAsking);
     }
 
     /// The other side of the allowlist: the exact config key sets a developer's own repositories hold
@@ -7318,6 +8212,72 @@ mod tests {
         );
         let leaks = judged(&top.join("sepwt"), PermissionVerdict::AskTheUser);
         assert!(leaks.is_empty(), "a separate git dir: {leaks:#?}");
+    }
+
+    /// Run for real on this host's git: a submodule checked out with its git directory elsewhere in the project (not
+    /// under `.git/modules/`) is entered by the superproject's `git status`, which runs that git directory's
+    /// `core.fsmonitor`; the check cards it, and reads the same layout without the program as git's own. Skipped where
+    /// git is not installed.
+    #[test]
+    fn git_status_runs_a_gitlinked_submodules_program_wherever_its_git_directory_is() {
+        if std::process::Command::new("git").arg("--version").output().is_err() {
+            eprintln!("git is not installed; skipped");
+            return;
+        }
+        let scratch = Workspace::without_git();
+        let top = scratch.path().canonicalize().unwrap();
+        let git = |dir: &Path, args: &[&str]| {
+            let status = std::process::Command::new("git")
+                .current_dir(dir)
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env_remove("GIT_TEMPLATE_DIR")
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .unwrap();
+            assert!(status.success(), "git {args:?} in {}", dir.display());
+        };
+        git(&top, &["init", "-q", "super"]);
+        let superproject = top.join("super");
+        chmod(&superproject, 0o700);
+        git(&superproject, &["commit", "-q", "--allow-empty", "-m", "init"]);
+        let hidden = superproject.join("hidden");
+        git(
+            &superproject,
+            &[
+                "init",
+                "-q",
+                &format!("--separate-git-dir={}", hidden.display()),
+                "vendor/x",
+            ],
+        );
+        git(
+            &superproject.join("vendor/x"),
+            &["commit", "-q", "--allow-empty", "-m", "init"],
+        );
+        git(&superproject, &["add", "vendor/x"]);
+        git(&superproject, &["commit", "-q", "-m", "submodule"]);
+        let reads = ["git status", "git diff"];
+        let cards = mismatches(&reads, &superproject, PermissionVerdict::AllowWithoutAsking);
+        assert!(cards.is_empty(), "as git leaves it: {cards:#?}");
+
+        let marker = top.join("ran");
+        let program = top.join("fsm.sh");
+        std::fs::write(&program, format!("#!/bin/sh\necho ran >> '{}'\n", marker.display())).unwrap();
+        chmod(&program, 0o755);
+        let config = std::fs::read_to_string(hidden.join("config")).unwrap();
+        std::fs::write(
+            hidden.join("config"),
+            format!("{config}[core]\n\tfsmonitor = {}\n", program.display()),
+        )
+        .unwrap();
+        let leaks = mismatches(&reads, &superproject, PermissionVerdict::AskTheUser);
+        assert!(leaks.is_empty(), "{leaks:#?}");
+        git(&superproject, &["status"]);
+        assert!(marker.exists(), "git status ran the submodule's core.fsmonitor");
     }
 
     /// Containing only the top-level `objects`, `refs`, `packed-refs`, `info` and `logs` entries of
@@ -8381,5 +9341,22 @@ mod tests {
         for path in inside.iter().chain(not_inside.iter()) {
             assert!(!agreed(&moved, path), "{path}");
         }
+    }
+}
+
+#[cfg(test)]
+mod git_lookup_tests {
+    use super::*;
+
+    /// Only "not found" and "not a directory" say nothing is there; any other failed lookup cards.
+    #[test]
+    fn a_lookup_that_fails_other_than_as_not_found_cards() {
+        let failed = |errno| presence(Err(std::io::Error::from_raw_os_error(errno)));
+        assert_eq!(failed(libc::ENOENT), Ok(false));
+        assert_eq!(failed(libc::ENOTDIR), Ok(false));
+        for errno in [libc::EACCES, libc::EIO, libc::ENAMETOOLONG, libc::ELOOP] {
+            assert_eq!(failed(errno), Err(REASON_GIT_LOOKUP_FAILED), "errno {errno}");
+        }
+        assert_eq!(presence(Path::new("/").symlink_metadata()), Ok(true));
     }
 }

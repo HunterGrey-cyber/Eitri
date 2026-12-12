@@ -5,6 +5,7 @@ import { installDispatch, installRemoteDesk } from "./bridge";
 import { BYPASS_YES_GUARD_MS } from "./modeKey";
 import { PLAIN_LINK_WARNING, RemoteEnroll } from "./RemoteEnroll";
 import { RemoteDesk } from "./remoteDesk";
+import { pickedKeyEvent } from "./app/pickedKeys";
 
 type Posted = Record<string, unknown>;
 
@@ -283,6 +284,72 @@ describe("RemoteEnroll", () => {
     expect(press("n", BYPASS_YES_GUARD_MS, { ctrlKey: true })).toBe(true);
     press("y", BYPASS_YES_GUARD_MS, { repeat: true });
     expect(answers()).toEqual([]);
+    press("y");
+    expect(answers()).toEqual([{ type: "remote_enroll_answer", request_id: expect.any(String), nonce: 4, yes: true, grant: "watch" }]);
+  });
+
+  it("a key typed into a text field is the field's: it neither declines nor grants, and still counts as typing", () => {
+    render(<RemoteEnroll desk={desk} now={now} />);
+    fromRust(ENROLL);
+    const composer = document.createElement("textarea");
+    document.body.appendChild(composer);
+    const pressIn = (el: HTMLElement, key: string, after = BYPASS_YES_GUARD_MS): boolean => {
+      clock += after;
+      return fireEvent.keyDown(el, { key });
+    };
+    // Left for the field (not prevented), question still up.
+    expect(pressIn(composer, "n")).toBe(true);
+    expect(pressIn(composer, "N")).toBe(true);
+    expect(pressIn(composer, "Enter")).toBe(true);
+    expect(pressIn(composer, "Escape")).toBe(true);
+    expect(pressIn(composer, "y")).toBe(true);
+    expect(answers()).toEqual([]);
+    // A contenteditable host is a text field too.
+    const rich = document.createElement("div");
+    Object.defineProperty(rich, "isContentEditable", { value: true });
+    document.body.appendChild(rich);
+    expect(pressIn(rich, "n")).toBe(true);
+    expect(answers()).toEqual([]);
+    // Typing in the field is typing: a y right after it, outside the field, still answers nothing.
+    pressIn(composer, "a");
+    press("y", 10);
+    expect(answers()).toEqual([]);
+    // The question is still up and answered from outside a field.
+    press("y");
+    expect(answers()).toEqual([{ type: "remote_enroll_answer", request_id: expect.any(String), nonce: 4, yes: true, grant: "watch" }]);
+    composer.remove();
+    rich.remove();
+  });
+
+  it("a key for a question dock is the dock's, even with a button of it holding the focus", () => {
+    render(<RemoteEnroll desk={desk} now={now} />);
+    fromRust(ENROLL);
+    const dock = document.createElement("div");
+    dock.className = "question-dock";
+    const row = document.createElement("button");
+    dock.appendChild(row);
+    document.body.appendChild(dock);
+    clock += BYPASS_YES_GUARD_MS;
+    expect(fireEvent.keyDown(row, { key: "y" })).toBe(true);
+    clock += BYPASS_YES_GUARD_MS;
+    expect(fireEvent.keyDown(dock, { key: "n" })).toBe(true);
+    expect(answers()).toEqual([]);
+    dock.remove();
+  });
+
+  it("a which-key entry picked with the mouse answers nothing, whatever its key", () => {
+    render(<RemoteEnroll desk={desk} now={now} />);
+    fromRust(ENROLL);
+    clock += BYPASS_YES_GUARD_MS;
+    act(() => {
+      window.dispatchEvent(pickedKeyEvent("y"));
+    });
+    clock += BYPASS_YES_GUARD_MS;
+    act(() => {
+      window.dispatchEvent(pickedKeyEvent("n"));
+    });
+    expect(answers()).toEqual([]);
+    // A typed y after a pause still answers.
     press("y");
     expect(answers()).toEqual([{ type: "remote_enroll_answer", request_id: expect.any(String), nonce: 4, yes: true, grant: "watch" }]);
   });

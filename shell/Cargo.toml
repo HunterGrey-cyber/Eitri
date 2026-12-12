@@ -286,6 +286,12 @@ harness = false
 name = "project_chooser_placement"
 harness = false
 
+# GTK owns the main thread; runs only on its own Xvfb with `-- --ignored`. A HINT label for a top-bar item is placed
+# again after the frame in which the prefix strip left the bar.
+[[test]]
+name = "hint_label_placement"
+harness = false
+
 # `eitri remote serve` end to end, and its sandbox in children of the test: a plain `main`, because
 # `own_display_scan` requires a test that starts the product binary to isolate its display in `main`, and the
 # sandbox can only be set up by a process with one thread, which a child the test starts itself is. No display is

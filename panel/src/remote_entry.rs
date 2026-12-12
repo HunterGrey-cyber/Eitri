@@ -391,6 +391,10 @@ pub(super) fn handle_remote_message(
             Ok(RemoteAccepted::Pending)
         }
         RemoteInbound::TakeBack { .. } => {
+            // A frozen tab's queue is in the move's record: the phone's message is still to be sent.
+            if state.tabs.is_moving(tab) {
+                return Err(RemoteRefusal::NotLive);
+            }
             let taken = state.tabs.take_back_remote(tab, &origin.device_id);
             if taken.is_empty() {
                 return Err(RemoteRefusal::NotYours);

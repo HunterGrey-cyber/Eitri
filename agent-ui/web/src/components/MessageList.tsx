@@ -149,7 +149,7 @@ type Props = {
 };
 
 /** The row kinds a tap opens and closes under `touch`: those `Enter` toggles on the desk. */
-const TAP_TOGGLES: ReadonlySet<TimelineItem["kind"]> = new Set(["tool", "run", "thinking", "notice", "wake"]);
+const TAP_TOGGLES: ReadonlySet<TimelineItem["kind"]> = new Set(["tool", "run", "thinking", "notice", "wake", "plan"]);
 /** How close to the top of the list counts as having reached it, for loading older turns. */
 const TOP_REACHED_PX = 48;
 /** The desk's history notice, whose button copies the desk's file path into the desk's selection. The phone's page

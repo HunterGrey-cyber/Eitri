@@ -19,8 +19,9 @@ pub struct MutagenEngine {
     daemon: Arc<Daemon>,
     version: String,
     local_only: bool,
+    /// A cap for one operation only (`create`, `list`, ...), in place of its own; the others keep theirs.
     #[cfg(test)]
-    test_cap: Option<Duration>,
+    test_cap: Option<(&'static str, Duration)>,
     control: Arc<RwLock<()>>,
 }
 
@@ -112,8 +113,10 @@ impl MutagenEngine {
 
     fn cap_for(&self, operation: &str) -> Duration {
         #[cfg(test)]
-        if let Some(cap) = self.test_cap {
-            return cap;
+        if let Some((only, cap)) = self.test_cap {
+            if only == operation {
+                return cap;
+            }
         }
         if matches!(operation, "create" | "resume") {
             CREATE_CAP

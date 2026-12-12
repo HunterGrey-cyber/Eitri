@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { HINT_ALPHABET } from "./nav";
 import { noteKey } from "./heldSuper";
-import { BROWSE_KEYS, CARD_KEYS, CARET_KEYS, FIXED_PAIRS, INPUT_KEYS, VISUAL_KEYS, cardModeDelta, isPlainAnswerKey, panelEntryKey, pluginKeysHelp, resolveKey } from "./keymap";
+import { BROWSE_KEYS, CARD_KEYS, CARET_KEYS, FIXED_PAIRS, INPUT_KEYS, PLAN_KEYS, QUESTION_KEYS, REVIEW_KEYS, TASKS_KEYS, VISUAL_KEYS, cardModeDelta, isPlainAnswerKey, panelEntryKey, pluginKeysHelp, resolveKey } from "./keymap";
 import { ANSWERS_WITH_RULE, cardKey, enterCardMode, notePaint } from "./cardMode";
 import type { KeyContext, KeyLike, PanelBinding, PanelTable, PendingPrefix } from "./keymap";
 
@@ -904,6 +904,20 @@ describe("gx: open this row's web link", () => {
 /* `BROWSE_KEYS` may neither promise a key `resolveKey` does
    nothing with, nor leave out a key that does something. Each half is its own `it` so a failure
    names which direction broke. */
+describe("the key tables' text is written for the person reading it", () => {
+  it("says o does the same as i in plain words", () => {
+    expect(BROWSE_KEYS).toContainEqual({ keys: "i / o", what: "Start typing, caret where you left it (o does the same as i)" });
+  });
+
+  it("carries no id of a plan step", () => {
+    // A capital, a number and a small letter (`C1a`) is how a plan names its steps; no key or sentence is that.
+    const tables = { BROWSE_KEYS, CARET_KEYS, VISUAL_KEYS, CARD_KEYS, REVIEW_KEYS, TASKS_KEYS, QUESTION_KEYS, PLAN_KEYS, INPUT_KEYS };
+    for (const [name, table] of Object.entries(tables)) {
+      for (const row of table) expect(`${row.keys} ${row.what}`, name).not.toMatch(/\b[A-Z]\d+[a-z]\b/);
+    }
+  });
+});
+
 describe("BROWSE_KEYS <-> resolveKey", () => {
   it("every key BROWSE_KEYS lists actually does something in resolveKey", () => {
     for (const { keys } of BROWSE_KEYS) {

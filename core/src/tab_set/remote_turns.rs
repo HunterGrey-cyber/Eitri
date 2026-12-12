@@ -283,8 +283,12 @@ impl TabSet {
     }
 
     /// The held messages device `device_id` queued in `id`, taken out of its queue, oldest first. A message already
-    /// sent into the running turn stays, as it does for the desk; nobody else's is touched.
+    /// sent into the running turn stays, as it does for the desk; nobody else's is touched. Nothing while the tab is
+    /// frozen for a move ([`TabSet::take_back_queue`]).
     pub fn take_back_remote(&mut self, id: TabId, device_id: &str) -> Vec<String> {
+        if self.is_moving(id) {
+            return Vec::new();
+        }
         let Some(tab) = self.get_mut(id) else { return Vec::new() };
         tab.settle_steered();
         let mine = |item: &Queued| {

@@ -255,10 +255,10 @@ export function splitFiles(envelope: ReviewEnvelope): { named: ReviewFile[]; unn
   };
 }
 
-/** Whether `Enter` has a patch to ask for: a binary file, one too large to snapshot and a nested
- *  repository have none, and the row says why. */
+/** Whether `Enter` has a patch to ask for: a binary file, one too large to snapshot, a nested
+ *  repository and a path git ignores have none, and the row says why. */
 export function hasPatch(file: ReviewFile): boolean {
-  return !file.binary && !file.tooLarge && !file.nested;
+  return !file.binary && !file.tooLarge && !file.nested && !file.ignored;
 }
 
 /** The new-side line range a hunk covers, context included, or `null` for a hunk with no line on the new
@@ -730,7 +730,7 @@ export function reviewNotes(envelope: ReviewEnvelope): string[] {
 
 /** Why a file row has nothing to open, in the words the row shows. */
 export function fileFlags(file: ReviewFile): string[] {
-  return [file.binary ? "binary" : null, file.tooLarge ? "too large to snapshot" : null, file.nested ? "nested repository, not reviewed" : null].filter(
+  return [file.binary ? "binary" : null, file.tooLarge ? "too large to snapshot" : null, file.nested ? "nested repository, not reviewed" : null, file.ignored ? "ignored by git, not reviewed" : null].filter(
     (f): f is string => f !== null,
   );
 }

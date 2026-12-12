@@ -24,7 +24,7 @@ const TURN: ReviewTurn = {
   overlappedTab: false,
   reason: null,
 };
-const file = (path: string, over: Partial<ReviewFile> = {}): ReviewFile => ({ path, added: 1, removed: 0, origin: "agent", binary: false, tooLarge: false, nested: false, ...over });
+const file = (path: string, over: Partial<ReviewFile> = {}): ReviewFile => ({ path, added: 1, removed: 0, origin: "agent", binary: false, tooLarge: false, nested: false, ignored: false, ...over });
 
 function envelope(over: Partial<ReviewEnvelope> = {}): ReviewEnvelope {
   return {
@@ -138,11 +138,20 @@ describe("ReviewOverlay", () => {
   });
 
   it("names the reason a file cannot be opened", () => {
-    const { container } = draw(loaded({ files: [file("x.bin", { binary: true }), file("big", { tooLarge: true }), file("vendor", { nested: true })] }));
+    const { container } = draw(loaded({ files: [file("x.bin", { binary: true }), file("big", { tooLarge: true }), file("vendor", { nested: true }), file(".worktrees/v2/a.md", { ignored: true })] }));
     const text = container.textContent!;
     expect(text).toContain("binary");
     expect(text).toContain("too large to snapshot");
     expect(text).toContain("nested repository, not reviewed");
+    expect(text).toContain("ignored by git, not reviewed");
+  });
+
+  it("gives an ignored path or a nested repository no count, since nothing was compared", () => {
+    const { container } = draw(loaded({ files: [file("kept.rs", { added: 0, removed: 0 }), file("scratch/a.md", { added: 0, removed: 0, ignored: true }), file("inner/b.rs", { added: 0, removed: 0, nested: true })] }));
+    const counts = (path: string) => container.querySelector(`[data-path="${path}"] .review-counts`)?.textContent;
+    expect(counts("kept.rs")).toBe("+0 −0");
+    expect(counts("scratch/a.md")).toBe("");
+    expect(counts("inner/b.rs")).toBe("");
   });
 
   it("folds the files nothing named under one group, opened with Enter", () => {

@@ -85,6 +85,25 @@ pub struct Sidecars {
     shutting_down: AtomicBool,
 }
 
+/// Puts a failed capture back when a retry ends without publishing its own result (dropped or panicked).
+struct RestoreFailure<'a> {
+    env: &'a tokio::sync::watch::Sender<EnvResult>,
+    failure: Option<String>,
+}
+
+impl Drop for RestoreFailure<'_> {
+    fn drop(&mut self) {
+        let failure = self.failure.take();
+        self.env.send_if_modified(|value| match (value.is_none(), failure) {
+            (true, Some(failure)) => {
+                *value = Some(Err(failure));
+                true
+            }
+            _ => false,
+        });
+    }
+}
+
 fn internal(error: impl std::fmt::Display) -> Status {
     Status::internal(error.to_string())
 }
@@ -229,8 +248,9 @@ impl Sidecars {
         match initial {
             Some(Ok(captured)) => return Ok(captured),
             None => {
-                // A caller already waiting for capture gets that attempt's result. Only a later
-                // start retries a failed lookup, keeping each request within one capture budget.
+                // A caller already waiting for capture gets the next published result: that attempt's, or, when
+                // that attempt was dropped and a queued start retried at once, the retry's. Only a later start
+                // retries a failed lookup; each attempt is bounded by the capture's own budget.
                 return env
                     .wait_for(|value| value.is_some())
                     .await
@@ -250,8 +270,21 @@ impl Sidecars {
         if self.shutting_down.load(Ordering::SeqCst) {
             return Err(Status::unavailable("daemon is stopping"));
         }
+        let failure = match current {
+            Some(Err(reason)) => reason,
+            _ => "login environment capture was interrupted".to_owned(),
+        };
         self.env.send_replace(None);
+        // A request dropped mid-capture (its client gave up or went away) must not leave "capturing" behind with
+        // nobody to finish it: starts waiting on it would wait forever. The failure stays until the next start retries.
+        let unfinished = RestoreFailure {
+            env: &self.env,
+            failure: Some(failure),
+        };
         self.set_environment(capture().await);
+        // Dropped here, not at the end of the function: the read guard `borrow()` takes below lives until the very end,
+        // and the guard's write would then wait on it forever.
+        drop(unfinished);
         self.env
             .borrow()
             .as_ref()
@@ -330,6 +363,10 @@ impl Sidecars {
             (!request.account.is_empty()).then_some(request.account.as_str()),
             false,
             cli_found,
+            // A helper's sidecar keeps the SDK's own name: `agent.claude_entrypoint` is the laptop's
+            // `init.lua`, which no StartSidecar field carries. A value in the captured environment still
+            // reaches the CLI untouched, as on the laptop.
+            agent::claude_entrypoint::ClaudeEntrypoint::Sdk,
         );
         // Keep the verified executable and project inode open until the child has exec'd.
         let mut command = std::process::Command::new(format!("/proc/self/fd/{}", executable.as_raw_fd()));
@@ -2164,6 +2201,43 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(result.err().unwrap().message(), "passwd unavailable");
+    }
+
+    #[tokio::test]
+    async fn a_dropped_retry_leaves_the_failure_for_the_next_start_to_retry() {
+        let scratch = short_scratch();
+        let manager = manager(&scratch);
+        manager.set_environment(Err(io::Error::other("passwd unavailable")));
+        let mut stalled = Box::pin(manager.environment_with(std::future::pending::<io::Result<Captured>>));
+        assert!(tokio::time::timeout(Duration::from_millis(20), &mut stalled)
+            .await
+            .is_err());
+        assert_eq!(manager.login_env_state(), LoginEnvState::Capturing);
+        let mut waiting =
+            Box::pin(manager.environment_with(|| async { panic!("a start during a retry must not start another") }));
+        assert!(tokio::time::timeout(Duration::from_millis(20), &mut waiting)
+            .await
+            .is_err());
+        // A request whose client went away is dropped mid-capture.
+        drop(stalled);
+        assert_eq!(manager.login_env_state(), LoginEnvState::Unavailable);
+        let waited = tokio::time::timeout(Duration::from_secs(5), waiting)
+            .await
+            .expect("a start waiting on the dropped retry must not wait forever");
+        assert_eq!(waited.err().unwrap().message(), "passwd unavailable");
+        let retried = tokio::time::timeout(
+            Duration::from_secs(5),
+            manager.environment_with(|| async {
+                Ok(Captured {
+                    env: login_env::Environment::from([("USER".into(), "example-user".into())]),
+                    fallback: None,
+                })
+            }),
+        )
+        .await
+        .expect("a later start must retry instead of waiting for the dropped one")
+        .unwrap();
+        assert_eq!(retried.env[OsStr::new("USER")], "example-user");
     }
 
     #[test]

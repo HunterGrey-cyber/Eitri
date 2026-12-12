@@ -2833,6 +2833,7 @@ mod evidence {
             tool_use_id: Some(call.into()),
             tool_name: tool.into(),
             deferred: true,
+            refused: false,
         }
     }
 

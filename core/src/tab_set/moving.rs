@@ -1036,7 +1036,7 @@ impl TabSet {
     }
 
     /// Keeps a composer's message at the end of `tab`'s queue, marked to go as a turn once no card waits
-    /// (`TabSet::release_after_card`).
+    /// (`TabSet::release_after_card`). A `!` line stays a line: it runs when it goes, and never goes into a turn.
     pub(super) fn hold_behind_card(&mut self, tab: TabId, turn: &FirstTurn) -> Result<(), BackendError> {
         let outcome = self
             .queue_message(
@@ -1044,7 +1044,7 @@ impl TabSet {
                 &turn.typed,
                 turn.wire.clone(),
                 wall_clock_ms(),
-                true,
+                !turn.shell_line,
                 turn.origin(),
             )
             .map(|_| ())
@@ -1052,6 +1052,7 @@ impl TabSet {
         if outcome.is_ok() {
             if let Some(item) = self.get_mut(tab).and_then(|t| t.session.queue.last_mut()) {
                 item.behind_card = true;
+                item.shell_line = turn.shell_line;
             }
             self.carry_images_onto_last(tab, turn.attachments.clone());
         }
@@ -1161,7 +1162,9 @@ impl TabSet {
         };
         let mut images = Vec::new();
         if let Some(t) = self.get_mut(tab) {
-            if let Some(turn) = turn {
+            // A `!` line is not kept: the refusal puts it back in the box, and a copy here that could still run would
+            // run twice once the person enters it again; as words it would go to the model.
+            if let Some(turn) = turn.filter(|turn| !turn.shell_line) {
                 let mut item = Queued::held(&turn.typed, turn.wire, wall_clock_ms());
                 item.typed_by_person = turn.typed_by_person;
                 // Its images wait with it, out of the draft: sent again, it goes as it was typed.

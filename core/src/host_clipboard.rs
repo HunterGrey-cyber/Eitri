@@ -614,7 +614,7 @@ impl Read for Deadline<'_> {
         match self.stream.set_read_timeout(Some(left)) {
             Ok(()) => self.stream.read(buf),
             // Nothing more can arrive, so what is left is read as one call that never waits.
-            Err(e) if shut_both_ways(&e) => recv_without_waiting(self.stream, buf),
+            Err(e) if crate::panel_control::option_refused_as_shut(&e) => recv_without_waiting(self.stream, buf),
             Err(e) => Err(e),
         }
     }
@@ -625,7 +625,7 @@ impl Write for Deadline<'_> {
         let left = self.left()?;
         match self.stream.set_write_timeout(Some(left)) {
             Ok(()) => self.stream.write(buf),
-            Err(e) if shut_both_ways(&e) => Err(io::Error::new(
+            Err(e) if crate::panel_control::option_refused_as_shut(&e) => Err(io::Error::new(
                 io::ErrorKind::BrokenPipe,
                 "the socket is shut in both directions",
             )),
@@ -643,11 +643,8 @@ impl Write for Deadline<'_> {
 /// and closes before the client's next read leaves it in that state, and so does a peer that closed on a server.
 /// Neither direction can block any more: a read returns what is left and then the end, a write fails. Linux sets the
 /// timeout in that state too, so there this is never true and the plain read or write runs.
-fn shut_both_ways(e: &io::Error) -> bool {
-    cfg!(target_os = "macos") && e.kind() == io::ErrorKind::InvalidInput
-}
-
-/// One `recv` that never waits (`MSG_DONTWAIT`), for a socket [`shut_both_ways`] says nothing more can arrive on.
+/// One `recv` that never waits (`MSG_DONTWAIT`), for a socket nothing more can arrive on
+/// ([`crate::panel_control::option_refused_as_shut`]).
 fn recv_without_waiting(stream: &UnixStream, buf: &mut [u8]) -> io::Result<usize> {
     // SAFETY: `buf` is writable for its whole length, and the descriptor is `stream`'s own, open for the call.
     let n = unsafe {
@@ -711,12 +708,15 @@ pub fn request(socket: &Path, request: &Request, wait: Duration) -> Result<Answe
         }
         Err(e) => return Err(ClientError::Unreachable(e)),
     }
-    write_request(&mut Deadline::until(&mut stream, until), request).map_err(timed_out)?;
+    // A server that refuses before reading (a peer that is not the window's nvim) answers and closes, and a write
+    // still under way then fails; its answer is still there to read, and says more than the failed write.
+    let wrote = write_request(&mut Deadline::until(&mut stream, until), request);
     let _ = stream.shutdown(std::net::Shutdown::Write);
-    read_answer(&mut Deadline::until(&mut stream, until)).map_err(|e| match e {
-        WireError::Io(e) => timed_out(e),
-        other => ClientError::Wire(other),
-    })
+    match (wrote, read_answer(&mut Deadline::until(&mut stream, until))) {
+        (_, Ok(answer)) => Ok(answer),
+        (Err(e), Err(_)) | (Ok(()), Err(WireError::Io(e))) => Err(timed_out(e)),
+        (Ok(()), Err(other)) => Err(ClientError::Wire(other)),
+    }
 }
 
 #[cfg(test)]
@@ -1077,7 +1077,13 @@ mod tests {
             reply.send(Answer::Done);
         })
         .unwrap();
-        for req in [Request::Paste, Request::Copy(b"x".to_vec())] {
+        // The last request is larger than a socket's buffers hold, so its write is still under way when the server
+        // answers and closes, and fails: the answer is read all the same.
+        for req in [
+            Request::Paste,
+            Request::Copy(b"x".to_vec()),
+            Request::Copy(vec![b'x'; 1 << 20]),
+        ] {
             let got = request(&socket, &req, PATIENT).unwrap();
             assert_eq!(got, Answer::Failed(NOT_NVIM.to_string()));
         }

@@ -931,14 +931,25 @@ mod tests {
                 })
                 .collect()
         };
+        // The time this thread spent on the CPU, not on the clock: another test's thread taking the core in the
+        // middle of the larger run would otherwise count against it.
+        let thread_cpu = || {
+            let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+            // SAFETY: `ts` is a valid, writable timespec for the call.
+            assert_eq!(
+                unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts) },
+                0
+            );
+            std::time::Duration::new(ts.tv_sec as u64, ts.tv_nsec as u32)
+        };
         let best_of_three = |n: usize| {
             let rows = declaration(n);
             (0..3)
                 .map(|_| {
                     let rows = rows.clone();
-                    let start = std::time::Instant::now();
+                    let start = thread_cpu();
                     assert_eq!(validate(rows, &prefix).expect("a valid declaration").len(), n);
-                    start.elapsed()
+                    thread_cpu() - start
                 })
                 .min()
                 .unwrap()

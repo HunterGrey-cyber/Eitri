@@ -275,7 +275,12 @@ fn send_with(control_dir: &Path, instance: &str, req: &Request, peer_uid: PeerUi
             format!("{} is served by another user", path.display()),
         ));
     }
-    stream.set_write_timeout(Some(DEADLINE))?;
+    match stream.set_write_timeout(Some(DEADLINE)) {
+        Ok(()) => {}
+        // The server answered and closed already: the write below then fails at once, and the answer is still read.
+        Err(e) if crate::panel_control::option_refused_as_shut(&e) => {}
+        Err(e) => return Err(e),
+    }
     let wrote = (&stream).write_all(format!("{line}\n").as_bytes());
     // A server that refused before reading may have closed before the write; its line still counts.
     let answer = read_line(&stream, Instant::now() + 2 * DEADLINE, MAX_LINE);

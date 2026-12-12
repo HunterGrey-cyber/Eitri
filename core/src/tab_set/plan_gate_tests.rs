@@ -21,6 +21,41 @@ fn workspace(label: &str) -> PathBuf {
     std::fs::write(dir.join("main.rs"), "fn main() {}").unwrap();
     dir
 }
+/// A `!` line as the first message of a tab asked to start in plan mode waits for plan mode like any first message,
+/// and then runs as a line: its words never go to the model.
+#[test]
+fn a_held_first_bang_line_runs_once_planning_is_confirmed() {
+    let mut p = Plan::new("plan-first-bang", true, SessionModeChoice::Auto);
+    p.set.get_mut(p.tab).unwrap().plan_on_start = true;
+    let marker = p.dir.join("ran");
+    let line = format!("!touch {}", marker.display());
+    let turn = FirstTurn {
+        typed_by_person: false,
+        shell_line: true,
+        ..first_turn(&line)
+    };
+    let sent = p.set.send_first_turn(p.tab, "r1", turn);
+    assert!(matches!(sent, Some(Sent::First { outcome: Ok(()), .. })));
+    assert_eq!(p.provider.planning_calls(), vec![true]);
+    assert!(!p.set.shell_line_runs(p.tab), "held until the CLI is in plan mode");
+    p.queue(vec![AgentDomainEvent::CliPlanMode {
+        source: "CliModeReported".into(),
+    }]);
+    p.pump_until("planning", |pr| pr.planning.phase == PlanPhase::Planning);
+    assert_eq!(p.set.release_after_card().len(), 1);
+    assert!(
+        p.provider.turns().is_empty(),
+        "the line's words are not sent to the model"
+    );
+    assert!(p.set.shell_line_runs(p.tab), "the line runs");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while p.set.poll_shell_lines().is_empty() {
+        assert!(Instant::now() < deadline, "the line did not end");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(marker.exists());
+    p.shut_down();
+}
 
 /// A tab in `mode` on a live session that offers plan mode; `cli_auto` is whether the session runs the CLI's
 /// own auto mode when it executes.
@@ -795,6 +830,96 @@ fn held_requests_are_answered_once_the_cli_confirms_the_new_mode() {
         Some(PermissionDecision::Allow),
         "answered once, under Manual"
     );
+    p.shut_down();
+}
+
+/// `[ExitPlanMode, Write, Bash]` in one message, the plan approved into Manual: the `Write` and the `Bash` began
+/// while the CLI ran plan mode, but their requests come once it runs the session's own auto mode again, so a
+/// deferral would hand them to the CLI's auto mode. Manual cards them, from either origin.
+#[test]
+fn calls_queued_behind_the_plan_are_cards_once_it_is_approved_into_manual() {
+    for origin in [SessionModeChoice::Manual, SessionModeChoice::Auto] {
+        let mut p = Plan::new("plan-queued-behind", true, origin);
+        p.enter();
+        p.queue(
+            ["exit", "w", "b"]
+                .into_iter()
+                .zip([
+                    ("ExitPlanMode", serde_json::json!({})),
+                    ("Write", write()),
+                    ("Bash", bash("touch made-by-the-model")),
+                ])
+                .map(|(id, (name, input))| AgentDomainEvent::ToolCallStarted {
+                    turn_id: "t1".into(),
+                    tool_use_id: format!("toolu_{id}"),
+                    name: name.into(),
+                    input,
+                })
+                .collect(),
+        );
+        p.propose();
+        let mut send = p
+            .set
+            .approve_plan(
+                p.tab,
+                ViewId::BASE,
+                "p1",
+                PlanChoice::ApproveManual,
+                SHA,
+                wall_clock_ms(),
+            )
+            .unwrap();
+        assert!(p
+            .set
+            .finish_plan_send(p.tab, &mut send, wall_clock_ms())
+            .unwrap()
+            .is_ok());
+        p.settle(PlanOutcome::Approved, Some(PlanExecutionMode::Manual));
+        p.cli_back("auto");
+        p.pump();
+        assert_eq!(p.tab().mode(), SessionModeChoice::Manual, "{origin:?}");
+        p.ask("w", "Write", write(), false);
+        p.ask("b", "Bash", bash("touch made-by-the-model"), false);
+        for id in ["w", "b"] {
+            assert_eq!(
+                p.decision(id),
+                None,
+                "{origin:?}: Manual cards {id}, never the CLI's auto mode"
+            );
+            assert!(p.carded(id), "{origin:?}: {id}");
+        }
+        p.shut_down();
+    }
+}
+
+/// `[Write, EnterPlanMode]` in one message on a Manual tab: the `Write` began before the CLI entered plan mode, and its
+/// request is judged once the session plans. The CLI may have asked before it entered plan mode, where a deferral
+/// reaches its own auto mode: a card.
+#[test]
+fn a_call_begun_before_plan_mode_and_judged_in_it_is_a_card_in_manual() {
+    let mut p = Plan::new("plan-began-before", true, SessionModeChoice::Manual);
+    p.queue(vec![
+        AgentDomainEvent::TurnStarted { turn_id: "t1".into() },
+        AgentDomainEvent::ToolCallStarted {
+            turn_id: "t1".into(),
+            tool_use_id: "toolu_w".into(),
+            name: "Write".into(),
+            input: write(),
+        },
+        AgentDomainEvent::ToolCallStarted {
+            turn_id: "t1".into(),
+            tool_use_id: "toolu_enter".into(),
+            name: "EnterPlanMode".into(),
+            input: serde_json::json!({}),
+        },
+        AgentDomainEvent::CliPlanMode {
+            source: "CliModeReported".into(),
+        },
+    ]);
+    p.pump_until("planning", |p| p.planning.phase == PlanPhase::Planning);
+    p.ask("w", "Write", write(), false);
+    assert_eq!(p.decision("w"), None, "never the plan table's deferral");
+    assert!(p.carded("w"));
     p.shut_down();
 }
 

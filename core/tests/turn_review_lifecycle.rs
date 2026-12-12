@@ -1645,6 +1645,196 @@ fn a_named_too_large_file_that_did_not_change_keeps_its_size_flag() {
     assert_eq!(listed, vec![("huge.txt".to_string(), true, Origin::AgentOnly)]);
 }
 
+// ---- named paths git ignores or a nested repository holds ---------------------------------------
+
+/// Runs git in `dir` the way a user would, with nothing of the machine's own configuration.
+fn user_git(dir: &Path, args: &[&str]) {
+    let out = std::process::Command::new("git")
+        .args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"])
+        .args(args)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", dir)
+        .env("LC_ALL", "C")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "t")
+        .env("GIT_AUTHOR_EMAIL", "t@t")
+        .env("GIT_COMMITTER_NAME", "t")
+        .env("GIT_COMMITTER_EMAIL", "t@t")
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?} in {}: {}",
+        dir.display(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// The overview of a turn that `act` ran, where the turn's calls named `named` (relative paths):
+/// each row as `(path, origin, ignored, nested, added, removed)`.
+fn named_rows(scratch: &Scratch, named: &[&str], act: impl FnOnce()) -> Vec<(String, Origin, bool, bool, u32, u32)> {
+    let jobs = Jobs::default();
+    let mut review = scratch.review(&jobs);
+    run_turn(&mut review, "t1", act);
+    let named = NamedPaths {
+        paths: named.iter().map(PathBuf::from).collect(),
+        pending_no_result: 0,
+    };
+    let job = review.overview_job("s1", TurnRef::N(1), Scope::Turn, named);
+    let overview = std::thread::spawn(move || job.run()).join().unwrap().unwrap();
+    overview
+        .files
+        .iter()
+        .map(|f| {
+            (
+                f.path.display().to_string(),
+                f.origin,
+                f.ignored,
+                f.nested,
+                f.added,
+                f.removed,
+            )
+        })
+        .collect()
+}
+
+/// A file the turn's edit named under a directory the project's `info/exclude` ignores is in
+/// neither snapshot: the row says so, and does not read as an edit that changed nothing.
+#[test]
+fn a_named_file_in_a_directory_info_exclude_ignores_is_marked_ignored() {
+    let scratch = Scratch::new("ignored-exclude");
+    let project = scratch.project();
+    user_git(&project, &["init", "-q"]);
+    std::fs::write(project.join(".git/info/exclude"), "/scratch/\n").unwrap();
+    std::fs::create_dir_all(project.join("scratch/docs")).unwrap();
+    let rows = named_rows(&scratch, &["scratch/docs/notes.md", "main.rs"], || {
+        std::fs::write(project.join("scratch/docs/notes.md"), "edited\n").unwrap();
+    });
+    assert_eq!(
+        rows,
+        vec![
+            ("main.rs".to_string(), Origin::AgentOnly, false, false, 0, 0),
+            (
+                "scratch/docs/notes.md".to_string(),
+                Origin::AgentOnly,
+                true,
+                false,
+                0,
+                0
+            ),
+        ]
+    );
+}
+
+/// The same for a directory a `.gitignore` names.
+#[test]
+fn a_named_file_in_a_directory_a_gitignore_ignores_is_marked_ignored() {
+    let scratch = Scratch::new("ignored-gitignore");
+    let project = scratch.project();
+    std::fs::write(project.join(".gitignore"), "build/\n").unwrap();
+    std::fs::create_dir_all(project.join("build")).unwrap();
+    let rows = named_rows(&scratch, &["build/out.txt"], || {
+        std::fs::write(project.join("build/out.txt"), "edited\n").unwrap();
+    });
+    assert_eq!(
+        rows,
+        vec![("build/out.txt".to_string(), Origin::AgentOnly, true, false, 0, 0)]
+    );
+}
+
+/// A nested worktree (a `.git` file) under an ignored directory: the file is ignored, and the
+/// row says that rather than `+0 -0`.
+#[test]
+fn a_named_file_in_an_ignored_nested_worktree_is_marked_ignored() {
+    let scratch = Scratch::new("ignored-worktree");
+    let project = scratch.project();
+    user_git(&project, &["init", "-q"]);
+    std::fs::write(project.join(".git/info/exclude"), "/.worktrees/\n").unwrap();
+    let worktree = project.join(".worktrees/v2");
+    std::fs::create_dir_all(worktree.join("docs")).unwrap();
+    std::fs::write(worktree.join(".git"), "gitdir: /nonexistent/worktrees/v2\n").unwrap();
+    let rows = named_rows(&scratch, &[".worktrees/v2/docs/README.md"], || {
+        std::fs::write(worktree.join("docs/README.md"), "edited\n").unwrap();
+    });
+    assert_eq!(
+        rows,
+        vec![(
+            ".worktrees/v2/docs/README.md".to_string(),
+            Origin::AgentOnly,
+            true,
+            false,
+            0,
+            0
+        )]
+    );
+}
+
+/// A nested repository that nothing ignores keeps its files out of the snapshots too (the shadow
+/// holds it as one entry), so a file the turn edited there is marked nested, not unchanged.
+#[test]
+fn a_named_file_in_a_nested_repository_nothing_ignores_is_marked_nested() {
+    let scratch = Scratch::new("nested-named");
+    let project = scratch.project();
+    let inner = project.join("inner");
+    std::fs::create_dir_all(&inner).unwrap();
+    user_git(&inner, &["init", "-q"]);
+    std::fs::write(inner.join("lib.rs"), "one\n").unwrap();
+    user_git(&inner, &["add", "lib.rs"]);
+    user_git(&inner, &["commit", "-q", "-m", "one"]);
+    let rows = named_rows(&scratch, &["inner/lib.rs"], || {
+        std::fs::write(inner.join("lib.rs"), "two\n").unwrap();
+    });
+    assert_eq!(
+        rows,
+        vec![("inner/lib.rs".to_string(), Origin::AgentOnly, false, true, 0, 0)]
+    );
+}
+
+/// A file the base holds is compared like any other: a rule that ignores it only after the turn
+/// does not make an unchanged, named file "ignored".
+#[test]
+fn a_named_file_the_base_holds_is_never_marked_ignored() {
+    let scratch = Scratch::new("ignored-after");
+    let project = scratch.project();
+    let jobs = Jobs::default();
+    let mut review = scratch.review(&jobs);
+    run_turn(&mut review, "t1", || {});
+    std::fs::write(project.join(".gitignore"), "main.rs\n").unwrap();
+    let named = NamedPaths {
+        paths: BTreeSet::from([PathBuf::from("main.rs")]),
+        pending_no_result: 0,
+    };
+    let job = review.overview_job("s1", TurnRef::N(1), Scope::Turn, named);
+    let overview = std::thread::spawn(move || job.run()).join().unwrap().unwrap();
+    let rows: Vec<_> = overview.files.iter().map(|f| (f.origin, f.ignored, f.nested)).collect();
+    assert_eq!(rows, vec![(Origin::AgentOnly, false, false)]);
+}
+
+/// A named path the disk cannot reach (beyond a link that leads nowhere) is only unlabelled: it
+/// neither fails the overview nor hides the label of the other named paths.
+#[test]
+fn a_named_path_beyond_a_dangling_link_does_not_fail_the_overview() {
+    let scratch = Scratch::new("ignored-link");
+    let project = scratch.project();
+    user_git(&project, &["init", "-q"]);
+    std::fs::write(project.join(".git/info/exclude"), "/scratch/\n").unwrap();
+    std::fs::create_dir_all(project.join("scratch")).unwrap();
+    std::os::unix::fs::symlink("gone", project.join("link")).unwrap();
+    let rows = named_rows(&scratch, &["link/gen/a.rs", "scratch/n.md"], || {
+        std::fs::write(project.join("scratch/n.md"), "edited\n").unwrap();
+    });
+    assert_eq!(
+        rows,
+        vec![
+            ("link/gen/a.rs".to_string(), Origin::AgentOnly, false, false, 0, 0),
+            ("scratch/n.md".to_string(), Origin::AgentOnly, true, false, 0, 0),
+        ]
+    );
+}
+
 /// A resync that ends a turn whose end was among the dropped events hands review the count the turn ended
 /// with before the count of now: the command may have finished in between, and the turn still left it
 /// running.

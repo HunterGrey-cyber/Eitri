@@ -351,6 +351,8 @@ pub fn check_env_name(id: &str, variant: Option<&str>, name: &str, place: EnvPla
         }
         "CLAUDE_CODE_MAX_RETRIES" => id_in(id, &["c13a", "c13b"]),
         "CLAUDE_CODE_QUESTION_EXTENDED" => id == "c20x",
+        // A person's own entrypoint name, which the sidecar must pass through untouched: one scenario.
+        "CLAUDE_CODE_ENTRYPOINT" => id == "c50_label_own" && place == EnvPlace::Env,
         _ => false,
     };
     if allowed {
@@ -1201,6 +1203,8 @@ mod tests {
             ("c05", json!({"CLAUDE_CODE_WORKFLOWS": "1"})),
             ("c05", json!({"CLAUDE_CODE_MAX_RETRIES": "0"})),
             ("c20", json!({"CLAUDE_CODE_QUESTION_EXTENDED": "1"})),
+            ("c50_label", json!({"CLAUDE_CODE_ENTRYPOINT": "x"})),
+            ("c00", json!({"CLAUDE_CODE_ENTRYPOINT": "x"})),
         ] {
             let e = parse(scenario(id, json!({"env": env}))).unwrap_err();
             assert!(e.contains("not allowed"), "{id} {env}: {e}");
@@ -1212,6 +1216,7 @@ mod tests {
             ("c13a", json!({"CLAUDE_CODE_MAX_RETRIES": "2"})),
             ("c20x", json!({"CLAUDE_CODE_QUESTION_EXTENDED": "1"})),
             ("c04a", json!({"CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS": "1"})),
+            ("c50_label_own", json!({"CLAUDE_CODE_ENTRYPOINT": "harness-own"})),
         ] {
             parse(scenario(id, json!({"env": env}))).unwrap_or_else(|e| panic!("{id} {env}: {e}"));
         }

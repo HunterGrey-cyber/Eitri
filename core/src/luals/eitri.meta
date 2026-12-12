@@ -5,6 +5,7 @@
 ---(older turns are archived and reloadable) and ACP replay.
 ---@alias EitriSetting
 ---| "agent.account"
+---| "agent.claude_entrypoint"
 ---| "agent.codex.command"
 ---| "agent.default"
 ---| "agent.default_mode"

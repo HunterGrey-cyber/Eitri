@@ -306,9 +306,11 @@ fn hold_leftovers(lifetime: &OwnedFd, pgid: u32) {
         };
         // SAFETY: one `pollfd` that lives for the call.
         let r = unsafe { libc::poll(&mut fd, 1, LEFTOVER_POLL.as_millis() as libc::c_int) };
+        // Tells a test the guard is holding the group. The test may already have seen it, finished and removed its
+        // scratch directory while this guard ends the rest; a failed write then means nobody is asking any more.
         #[cfg(test)]
         if let Some(path) = std::env::var_os("EITRI_RUN_GUARD_TEST_WAIT") {
-            std::fs::write(path, b"waiting").unwrap();
+            let _ = std::fs::write(path, b"waiting");
         }
         if r < 0 {
             if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {

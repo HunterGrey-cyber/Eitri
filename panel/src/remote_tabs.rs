@@ -29,6 +29,9 @@ pub(super) struct RemotePrompts {
     /// Agents whose session's end was asked about, or needed no question, by tab: each end is asked about once. A
     /// tab that reaches another agent (a resume, a fresh start) is asked about that one's end afresh.
     endings_seen: BTreeSet<(TabId, AgentKey)>,
+    /// Agents the person chose to leave waiting on the server after a gap, by tab: the tab keeps such an agent as it
+    /// is, ended on screen and still running there, until the person closes or restarts the tab.
+    left_waiting: BTreeSet<(TabId, AgentKey)>,
     /// Resumes the person chose on a remote tab, by tab: after the server lost the tab's agent (a rebuild among
     /// them), or a session picked in the chooser. Each is the CLI's session that may be continued through a new
     /// sidecar, and nothing else.
@@ -104,6 +107,7 @@ impl RemotePrompts {
     pub(super) fn forget_tab(&mut self, tab: TabId) {
         self.open.remove(&tab);
         self.endings_seen.retain(|(seen, _)| *seen != tab);
+        self.left_waiting.retain(|(left, _)| *left != tab);
         self.forget_resume(tab);
     }
 
@@ -313,7 +317,10 @@ pub(super) fn ask_about_endings(state: &mut AgentPanelState, out: &mut Outbox) {
 /// shows the end, and that end is still to be asked about or its question is open. A tab taken up from the saved
 /// tabs never sees its session open again (nothing replays the opening on a reattach), so an end folded right away
 /// reads as a session that never opened; failing the tab then would retire the agent the question is about before
-/// the question is asked. An end that needed no question is the never-opened report's again.
+/// the question is asked. An agent the person chose to leave waiting stays out of that report too: failing the tab
+/// would stop the agent on the server, the reverse of the choice; so does one whose "deny them and stop the agent"
+/// worker is still at work, until it has stopped it. An end that needed no question, or whose answer stopped or
+/// replaced the agent, is the never-opened report's again.
 pub(super) fn ending_still_asked_about(state: &AgentPanelState, tab: TabId) -> bool {
     let Some(backend) = state.tabs.get(tab).filter(|t| t.is_remote()).and_then(|t| t.live()) else {
         return false;
@@ -326,7 +333,14 @@ pub(super) fn ending_still_asked_about(state: &AgentPanelState, tab: TabId) -> b
         .helper_handoff()
         .map(|h| (h.stop_key(), h.session_id))
         .unwrap_or_default();
-    !state.remote_prompts.endings_seen.contains(&(tab, key)) || state.remote_prompts.open.contains_key(&tab)
+    let prompts = &state.remote_prompts;
+    // A "deny them and stop the agent" still at work answers each request before its stop: a teardown's stop now
+    // would come before the denies.
+    let denying = prompts.running.iter().any(|(t, agent, _)| *t == tab && *agent == key);
+    denying
+        || prompts.left_waiting.contains(&(tab, key.clone()))
+        || !prompts.endings_seen.contains(&(tab, key))
+        || prompts.open.contains_key(&tab)
 }
 
 /// A question about an agent the tab no longer holds (it was started over, or holds a new session) goes, from its
@@ -603,7 +617,13 @@ pub(super) fn answer_prompt(
             let rx = backend.deny_waiting_and_stop(waiting);
             state.remote_prompts.running.push((tab, agent.unwrap_or_default(), rx));
         }
-        (About::Gap { .. }, _) => {}
+        (About::Gap { .. }, _) => {
+            // Left as it is: the agent keeps running on the server with its requests waiting there.
+            state
+                .remote_prompts
+                .left_waiting
+                .insert((tab, agent.unwrap_or_default()));
+        }
         (About::Close, how) => {
             if how == RemotePromptAction::StopWhenBack {
                 keep_stop_of_tab(state, tab)?;
@@ -1771,6 +1791,105 @@ pub(super) mod tests {
             !live(&state, tab),
             "nothing to ask: the never-opened report fails the tab"
         );
+    }
+
+    /// A reattached tab (its session never opens again) ending on a gap with requests waiting, answered "leave it
+    /// waiting": the agent is left running on the server, as the choice says, and the tab is not failed as a session
+    /// that never opened, which would stop the agent it was just told to leave.
+    #[test]
+    fn leave_waiting_on_a_reattached_tab_keeps_its_agent_running() {
+        let report = super::super::starts::report_sessions_that_never_opened;
+        let (state, tab, provider) = remote_panel("remote-reattach-leave-waiting");
+        state.borrow_mut().tabs.get_mut(tab).unwrap().remote_agent = Some((handoff(), Some(SESSION.to_string())));
+        provider.set_remote(
+            Some(agent::RemoteEnding::Gap {
+                waiting: vec![agent::WaitingRequest {
+                    permission_id: "p1".into(),
+                    tool_name: "Bash".into(),
+                    input_line: "make".into(),
+                }],
+            }),
+            Some(handoff()),
+        );
+        end_session(&state, tab, &provider);
+        let mut out = Outbox::default();
+        ask_about_endings(&mut state.borrow_mut(), &mut out);
+        let prompt = prompt_in(&out).expect("the gap is asked about");
+        assert_eq!(keys(&prompt), ["s", "L"]);
+        let mut out = Outbox::default();
+        answer_prompt(
+            &mut state.borrow_mut(),
+            tab,
+            prompt["nonce"].as_u64().unwrap(),
+            RemotePromptAction::LeaveWaiting,
+            "r1",
+            ViewId::BASE,
+            &mut out,
+        )
+        .unwrap();
+        for _ in 0..3 {
+            ask_about_endings(&mut state.borrow_mut(), &mut Outbox::default());
+            report(
+                &mut state.borrow_mut(),
+                &Screen::nothing_shown(),
+                &mut Outbox::default(),
+            );
+            let mut out = Outbox::default();
+            tick(&mut state.borrow_mut(), &mut out);
+        }
+        assert!(
+            state.borrow().tabs.get(tab).unwrap().live().is_some(),
+            "the tab keeps the agent it was told to leave waiting"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        assert_eq!(provider.remote_stops(), 0, "nothing stops the agent");
+        assert!(provider.decisions().is_empty(), "nothing answers its requests");
+    }
+
+    /// A reattached tab's "deny them and stop the agent": the never-opened report leaves the tab alone while the
+    /// worker answers the requests, so the stop comes after every deny.
+    #[test]
+    fn deny_and_stop_on_a_reattached_tab_denies_before_any_stop() {
+        let report = super::super::starts::report_sessions_that_never_opened;
+        let (state, tab, provider) = remote_panel("remote-reattach-deny");
+        state.borrow_mut().tabs.get_mut(tab).unwrap().remote_agent = Some((handoff(), Some(SESSION.to_string())));
+        provider.set_remote(
+            Some(agent::RemoteEnding::Gap {
+                waiting: vec![agent::WaitingRequest {
+                    permission_id: "p1".into(),
+                    tool_name: "Bash".into(),
+                    input_line: "make".into(),
+                }],
+            }),
+            Some(handoff()),
+        );
+        end_session(&state, tab, &provider);
+        let mut out = Outbox::default();
+        ask_about_endings(&mut state.borrow_mut(), &mut out);
+        let prompt = prompt_in(&out).expect("the gap is asked about");
+        provider.hold_permission_replies();
+        answer_prompt(
+            &mut state.borrow_mut(),
+            tab,
+            prompt["nonce"].as_u64().unwrap(),
+            RemotePromptAction::DenyAndStop,
+            "r1",
+            ViewId::BASE,
+            &mut Outbox::default(),
+        )
+        .unwrap();
+        wait_until("the deny is held", || provider.held_permissions() == 1);
+        report(
+            &mut state.borrow_mut(),
+            &Screen::nothing_shown(),
+            &mut Outbox::default(),
+        );
+        assert!(
+            state.borrow().tabs.get(tab).unwrap().live().is_some(),
+            "the tab is not failed while its denies are out"
+        );
+        // The held deny gets no reply: the provider's own wait for it runs out, and the worker stops the agent after.
+        wait_until("the worker's stop after the deny", || provider.remote_stops() >= 1);
     }
 
     /// A tab whose journal no longer reaches what it missed, with nothing waiting for an answer, is offered a rebuild

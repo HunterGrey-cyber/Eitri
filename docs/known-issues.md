@@ -33,6 +33,10 @@ bug, and tell us if something here is wrong or has changed. The requirements are
   `Ctrl+j` and `Ctrl+k` on the first start to its notification windows, and AstroNvim now and then keeps its own
   `Ctrl+j` (seen once on 0.12.6 as well, so not tied to the version). Neither problem shows with LazyVim or
   kickstart.nvim on 0.12.6. If you use one of them, keep 0.12 on `PATH` or point `EITRI_NVIM` at it.
+- **Neovim 0.13 is not fully supported yet; 0.12 recommended.** Eitri runs the `nvim` on your `PATH` when it is 0.11
+  or newer, so a 0.13 there is used. On 0.13 parts of the editor side behave differently from 0.12, among them
+  reloading a file changed or deleted on disk and companion mode's link to your own Neovim. Keep 0.12 on `PATH` or
+  point `EITRI_NVIM` at a 0.12 binary.
 - **Claude Code**, installed and set up, 2.1.252 or newer and below 3.0. Without it Eitri still opens and
   the editor works; the agent panel cannot run turns.
 - **Codex and other agents are optional.** A Codex tab needs `codex` 0.160.0 or newer, installed and set up
@@ -224,6 +228,15 @@ one-window mode.
   or the primary selection with an OSC 52 escape sequence (the same default as Alacritty). Eitri asks nothing first, but
   the pane shows a notice for three seconds after the write (`Terminal 3: OSC 52 wrote clipboard: 9 bytes`), naming
   the terminal, the target and the size, never the text. Reading the clipboard is refused.
+- **Remote development: a server can make your local Neovim write outside the project.** With remote development
+  turned on (experimental, off by default) and a remote file open, the language server running on the server can
+  send Neovim edits that create, rename or delete files on your computer outside the mirrored folder, or write into
+  the mirror's `.git`, whose settings git on your computer then follows. Use remote development with servers and
+  projects you trust; this is to be fixed before remote development leaves experimental.
+- **With `diff.submodule = diff` (or `log`) in your git config,** `git diff` between two commits, `git show` or
+  `git log -p` over a commit that changes a submodule can enter that submodule's `.git` even when the index no
+  longer lists it, and a `.git` from an untrusted source there can run a program it names. Eitri does not check
+  those submodules.
 - **The agent panel's script policy is new.** The
   panel now allows only its own script by hash instead of any inline script. If the agent panel stays blank
   after an update, please report it with your WebKitGTK version.
@@ -339,7 +352,7 @@ file in your nvim.
 
 ## Stability
 
-0.4.0 is an early release and not yet stable: expect rough edges. The `init.lua` API and the default keys may change
+0.4.1 is an early release and not yet stable: expect rough edges. The `init.lua` API and the default keys may change
 during 0.x. Eitri has been tried with Claude Code 2.1.302, 2.1.311 and 2.1.322; other versions have not been
 tried yet. Reports are welcome.
 

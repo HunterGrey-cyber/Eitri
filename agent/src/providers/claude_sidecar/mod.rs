@@ -2338,6 +2338,20 @@ fn proto_sources(sources: &[Source]) -> Vec<i32> {
         .collect()
 }
 
+/// The tools every sidecar session is denied: the deny list both backends share (empty) and
+/// `crate::claude_entrypoint::SIDECAR_DENIED_TOOLS`, which the CLI would otherwise offer under any
+/// entrypoint name but the SDK's own -- the `eitri` label, or a value the person exported.
+fn sidecar_denied_tools() -> Vec<&'static str> {
+    let shared = crate::process::disallowed_tools().iter();
+    let mut denied: Vec<&'static str> = shared.copied().collect();
+    for tool in crate::claude_entrypoint::SIDECAR_DENIED_TOOLS {
+        if !denied.contains(tool) {
+            denied.push(tool);
+        }
+    }
+    denied
+}
+
 /// [`build_create_request`] with the user tier named instead of read from the process-wide choice,
 /// so every selection can be built and compared in one process.
 #[allow(clippy::too_many_arguments)]
@@ -2354,7 +2368,7 @@ fn build_create_request_loading(
     questions: QuestionPolicy,
     plans: PlanPolicy,
 ) -> ProtoCreateSessionRequest {
-    let denied = crate::process::disallowed_tools();
+    let denied = sidecar_denied_tools();
     let asks_questions = questions.capable && questions.client_implements;
     // Verdandi offers plan mode only on an INTERACTIVE session with the CLI's own prompts, which is every
     // session here once the peer offers those prompts.
@@ -2419,6 +2433,10 @@ fn build_create_request_loading(
                 // `unrestricted` alongside any stated restriction (`runtimeServiceImpl.ts`) rather
                 // than guessing which of the two the caller meant. The two can therefore never
                 // disagree here.
+                //
+                // `false` on every session since the list carries the `Artifact` tools (`sidecar_denied_tools`).
+                // The floor stays off all the same: `usesDefaultBypassDeny` needs an empty list as well
+                // as `bypass`, and a stated restriction is not silence.
                 unrestricted: denied.is_empty(),
                 allow: None,
             }),
@@ -4712,8 +4730,11 @@ mod tests {
                                             )),
                                         }),
                                         tool_policy: Some(ToolPolicy {
-                                            deny: vec![],
-                                            unrestricted: true,
+                                            deny: crate::claude_entrypoint::SIDECAR_DENIED_TOOLS
+                                                .iter()
+                                                .map(|t| (*t).to_string())
+                                                .collect(),
+                                            unrestricted: false,
                                             allow: None,
                                         }),
                                         permission_mode_switchable: false,
@@ -4778,12 +4799,12 @@ mod tests {
     }
 
     /// Fresh, resumed and forked sidecar requests all use `INTERACTIVE`, are never switchable,
-    /// and state an empty deny list as `unrestricted`, regardless of the tab's mode. The request
-    /// carries no tab mode. Verdandi installs its `PreToolUse` broker for `INTERACTIVE`
-    /// (`permissions !== 'bypass'` in `packages/claude-runtime/src/session.ts`), and `unrestricted`
-    /// keeps its `CONSERVATIVE_BYPASS_DENY` floor off, leaving the gate present with no tool denied.
+    /// and deny exactly the `Artifact` family, regardless of the tab's mode. The request carries no tab mode.
+    /// Verdandi installs its `PreToolUse` broker for `INTERACTIVE` (`permissions !== 'bypass'` in
+    /// `packages/claude-runtime/src/session.ts`), and a stated, non-empty list keeps its
+    /// `CONSERVATIVE_BYPASS_DENY` floor off, leaving the gate present with no other tool denied.
     #[test]
-    fn every_request_is_gated_never_switchable_and_restricts_no_tool() {
+    fn every_request_is_gated_never_switchable_and_denies_only_the_artifact_tools() {
         let shapes = [crate::RequestedCliMode::Default, crate::RequestedCliMode::Auto].map(|cli_mode| {
             [
                 (
@@ -4848,9 +4869,14 @@ mod tests {
                 "{shape}: never switchable -- `true` sets --allow-dangerously-skip-permissions"
             );
             let tools = policy.tool_policy.expect("a tool policy is always stated");
+            assert_eq!(
+                tools.deny,
+                ["Artifact", "ArtifactCheck", "ArtifactComments", "ArtifactData"].map(String::from),
+                "{shape}: the tools the CLI must never offer a tab are denied, and nothing else"
+            );
             assert!(
-                tools.unrestricted && tools.deny.is_empty(),
-                "{shape}: no tool is denied, and an empty list is stated rather than left as silence: {tools:?}"
+                !tools.unrestricted,
+                "{shape}: `unrestricted` beside a stated restriction is refused by the sidecar: {tools:?}"
             );
             assert!(
                 tools.allow.is_none(),

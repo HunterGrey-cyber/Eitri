@@ -24,6 +24,7 @@ mod end_signals;
 mod grid_probe;
 mod gtk_host;
 mod hint;
+mod hint_place;
 mod host_clipboard;
 mod host_command;
 #[cfg(target_os = "linux")]
@@ -514,12 +515,12 @@ fn main() -> glib::ExitCode {
     // Window 2 never starts nvim: which one window 1 runs is window 1's, and a missing nvim is no reason for the
     // window without an editor not to open.
     let second = !matches!(start, linked_window::WindowStart::Full);
-    match if second {
+    let nvim_choice = match if second {
         Ok(None)
     } else {
         eitri_core::nvim_bin::resolve().map(Some)
     } {
-        Ok(None) => {}
+        Ok(None) => None,
         Ok(Some(choice)) => {
             println!("{}", choice.describe());
             if let Some(path) = choice.neovim_bin_to_set() {
@@ -531,12 +532,13 @@ fn main() -> glib::ExitCode {
                 // `eitri_core::nvim_bin::version_of_binary`'s own doc).
                 unsafe { std::env::set_var(eitri_core::nvim_bin::NEOVIM_BIN_ENV, path) };
             }
+            Some(choice)
         }
         Err(message) => {
             eprintln!("eitri: {message}");
             return glib::ExitCode::FAILURE;
         }
-    }
+    };
 
     // WebKit's sandbox (the Ubuntu user-namespace case):
     // decided here, once, while this is still the only thread -- `webkit_sandbox`'s module doc says
@@ -567,6 +569,11 @@ fn main() -> glib::ExitCode {
     if matches!(start, linked_window::WindowStart::Full) {
         let wm = eitri_core::compositor::detect(&|name: &str| std::env::var_os(name));
         compositor_mode::start_probe(wm);
+    }
+    // Whether the nvim chosen above is one Eitri does not fully support yet: its version is read off this thread
+    // (a `--version` probe may take seconds) and the window says it once, when it is up.
+    if let Some(choice) = nvim_choice {
+        probe_nvim_support(choice);
     }
     keymap_alt_mod::start_probe(matches!(start, linked_window::WindowStart::Full));
     let kind = AppKind::of(&start);
@@ -719,6 +726,47 @@ fn main() -> glib::ExitCode {
 ///
 /// `eitri FILE` going to a running window changes none of this: the launch that hands its file over exits before it
 /// gets here (`open_requests::hand_over`), so every window is still a process of its own.
+/// The answer of [`probe_nvim_support`]'s thread, taken by the first window built in this process.
+static NVIM_SUPPORT: Mutex<Option<std::sync::mpsc::Receiver<Option<String>>>> = Mutex::new(None);
+
+/// Reads the version of the nvim `choice` runs on a thread of its own and keeps the support note for it, if any
+/// (`eitri_core::nvim_bin::support_note`), for the window to show; the note is printed too. Called once, after this
+/// process last writes its environment.
+fn probe_nvim_support(choice: eitri_core::nvim_bin::Choice) {
+    let (send, receive) = std::sync::mpsc::channel();
+    let started = std::thread::Builder::new()
+        .name("eitri-nvim-version".to_owned())
+        .spawn(move || {
+            let path = std::env::var_os("PATH");
+            let note = choice
+                .running_version(path.as_deref())
+                .and_then(eitri_core::nvim_bin::support_note);
+            if let Some(note) = &note {
+                eprintln!("eitri: {note}");
+            }
+            let _ = send.send(note);
+        });
+    if started.is_ok() {
+        *NVIM_SUPPORT.lock().unwrap_or_else(|e| e.into_inner()) = Some(receive);
+    }
+}
+
+/// Shows the support note once its probe answers; nothing when there is none or it never answers.
+fn show_nvim_support(toast: &Rc<toast::Toast>) {
+    let Some(receive) = NVIM_SUPPORT.lock().unwrap_or_else(|e| e.into_inner()).take() else {
+        return;
+    };
+    let toast = toast.clone();
+    glib::timeout_add_local(std::time::Duration::from_millis(50), move || match receive.try_recv() {
+        Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+        Ok(Some(note)) => {
+            toast.show_notice_when_free_for(note, toast::NOTICE_FOR);
+            glib::ControlFlow::Break
+        }
+        Ok(None) | Err(std::sync::mpsc::TryRecvError::Disconnected) => glib::ControlFlow::Break,
+    });
+}
+
 fn build_application(kind: AppKind) -> Application {
     Application::builder()
         .application_id(kind.id())
@@ -3275,6 +3323,7 @@ fn build_ui(
     if !notices.is_empty() {
         toast.show_for(&notices.join("; "), toast::NOTICE_FOR);
     }
+    show_nvim_support(&toast);
     // What a launch could not read of its own saved files is said by every window that has them, a second window
     // included: its tabs file is its own, and no other window can say why its tabs are gone.
     if module_window.is_none() {

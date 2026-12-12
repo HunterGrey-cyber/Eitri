@@ -949,3 +949,30 @@ fn known_hosts_probe_is_dispatched_before_gtk() {
     assert_eq!(host_command::run(["open"].map(OsString::from)), None);
     assert_eq!(host_command::run(Vec::<OsString>::new()), None);
 }
+
+/// The thread that reads the chosen nvim's version starts after the start's last environment write, so its `getenv`
+/// never races a `setenv`.
+#[test]
+fn the_nvim_support_probe_starts_after_the_last_environment_write() {
+    // Split literals, so this test's own text is not counted.
+    let src = include_str!("main.rs");
+    let start = src.find(concat!("fn main() -> glib", "::ExitCode {")).expect("main");
+    let end = start
+        + src[start..]
+            .find(concat!("fn build_", "application"))
+            .expect("build_application");
+    let body = &src[start..end];
+    let probe = body
+        .find(concat!("probe_nvim", "_support(choice)"))
+        .expect("the probe in main");
+    let last_write = [concat!("std::env::set", "_var("), concat!("std::env::remove", "_var(")]
+        .iter()
+        .filter_map(|write| body.rfind(write))
+        .max()
+        .expect("main writes its environment");
+    assert!(
+        last_write < probe,
+        "the probe starts before the environment's last write"
+    );
+    assert!(body.find(concat!("nvim_bin::", "resolve()")).unwrap() < probe);
+}

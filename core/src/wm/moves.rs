@@ -977,13 +977,19 @@ pub(crate) fn chat_freezing(w: &Window, module: &ModuleId) -> Option<MoveId> {
 /// The source gives a move up by itself, only ever before `move` left: the destination is told so it drops what it
 /// prepared, and a frozen terminal reads again.
 fn give_up(w: &mut Window, p: &mut PeerMoves, win: WinId, id: MoveId, why: String, batch: &mut Batch) {
-    p.moves.aborted(id, &why);
+    give_up_quietly(w, p, win, id, &why, batch);
+    refuse(w, win, &why, batch);
+}
+
+/// [`give_up`] without its toast, for a caller that says why once for many moves.
+fn give_up_quietly(w: &mut Window, p: &mut PeerMoves, win: WinId, id: MoveId, why: &str, batch: &mut Batch) {
+    p.moves.aborted(id, why);
     send(
         w,
         p,
         Msg::MoveAbort {
             mv: id.0,
-            why: why.clone(),
+            why: why.to_owned(),
         },
     );
     if let Some(entry) = p.entries.remove(&id) {
@@ -991,14 +997,13 @@ fn give_up(w: &mut Window, p: &mut PeerMoves, win: WinId, id: MoveId, why: Strin
             p,
             id,
             &entry,
-            crate::window_link::workspace_move::Verdict::Refused(why.clone()),
+            crate::window_link::workspace_move::Verdict::Refused(why.to_owned()),
         );
         if entry.stage != Stage::Offered {
             batch.push_effect(resume_op(&entry, win));
         }
         chat::release_review(win, &entry, true, batch);
     }
-    refuse(w, win, &why, batch);
 }
 
 /// What `Moves` said of the source's moves, carried out.

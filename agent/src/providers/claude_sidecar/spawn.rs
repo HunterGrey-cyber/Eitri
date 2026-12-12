@@ -29,6 +29,7 @@
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
 use super::contract::{SidecarVersion, BUNDLED_SIDECAR_VERSION};
+use crate::claude_entrypoint::{override_for, ClaudeEntrypoint, ENTRYPOINT_VAR};
 use crate::provider::ProviderInfo;
 use std::collections::{HashSet, VecDeque};
 use std::ffi::{OsStr, OsString};
@@ -1588,6 +1589,9 @@ fn no_sidecar_message(xdg_data_home: Option<&OsStr>, home: Option<&OsStr>) -> St
 ///
 /// With no account configured this sets exactly what it always set, and the sidecar's own account
 /// support does not engage at all (`VERDANDI_CLAUDE_ACCOUNT` unset is its shipped default).
+///
+/// `CLAUDE_CODE_ENTRYPOINT` is the same kind of property: set here, on this child only, from
+/// `crate::claude_entrypoint::chosen()` unless this process inherited the variable.
 fn sidecar_command(
     program_path: &Path,
     program_args: &[PathBuf],
@@ -1595,29 +1599,30 @@ fn sidecar_command(
     account: Option<&crate::account::ClaudeAccount>,
     cli_found: Option<&Path>,
 ) -> Command {
-    let inherited = |key: &str| std::env::var_os(key);
-    let keep_test_seams = inherited(TEST_SEAMS_VAR).is_some_and(|v| v == "1");
-    let bash_max_timeout = inherited("BASH_MAX_TIMEOUT_MS");
     sidecar_command_for(
         program_path,
         program_args,
         socket_path,
         account,
-        keep_test_seams,
-        bash_max_timeout.as_deref(),
+        &|key| std::env::var_os(key),
         cli_found,
+        crate::claude_entrypoint::chosen(),
     )
 }
 
+/// [`sidecar_command`] with the inherited environment and the entrypoint choice named, so a test can state
+/// both. `inherited` answers for the variables the rules read (the test-seam switch, `BASH_MAX_TIMEOUT_MS`,
+/// `CLAUDE_CODE_ENTRYPOINT`); everything else the child inherits as it is.
 fn sidecar_command_for(
     program_path: &Path,
     program_args: &[PathBuf],
     socket_path: &Path,
     account: Option<&crate::account::ClaudeAccount>,
-    keep_test_seams: bool,
-    bash_max_timeout: Option<&OsStr>,
+    inherited: &dyn Fn(&str) -> Option<OsString>,
     cli_found: Option<&Path>,
+    entrypoint: ClaudeEntrypoint,
 ) -> Command {
+    let keep_test_seams = inherited(TEST_SEAMS_VAR).is_some_and(|v| v == "1");
     let mut command = Command::new(program_path);
     command
         .args(program_args)
@@ -1632,18 +1637,14 @@ fn sidecar_command_for(
         // goes to this window's group and must not reach a sidecar another window may hold by then.
         // Its end is its stdin's EOF, which every holder's end brings about, a crash included.
         .process_group(0);
-    let inherited = |key: &str| {
-        (key == "BASH_MAX_TIMEOUT_MS")
-            .then(|| bash_max_timeout.map(OsStr::to_os_string))
-            .flatten()
-    };
     apply_sidecar_env(
         &mut command,
         &sidecar_env_policy(
-            &inherited,
+            inherited,
             account.map(|account| account.name()),
             keep_test_seams,
             cli_found,
+            entrypoint,
         ),
     );
     command
@@ -1688,6 +1689,7 @@ pub fn sidecar_env_policy(
     account_name: Option<&str>,
     keep_test_seams: bool,
     cli_found: Option<&Path>,
+    entrypoint: ClaudeEntrypoint,
 ) -> SidecarEnv {
     // Tabs use their own editor. SDK sessions do not discover IDEs today; force this off so a
     // future CLI cannot attach a tab to an IDE found on the machine.
@@ -1718,12 +1720,17 @@ pub fn sidecar_env_policy(
     if let Some(cli) = cli_found {
         set.push((super::cli_locate::CLI_PATH_VAR.into(), cli.as_os_str().to_owned()));
     }
+    // The name the CLI runs under: the SDK keeps a value it finds here and fills in its own only when
+    // the variable is empty. A value the person's environment already holds is never replaced.
+    if let Some(name) = override_for(entrypoint, inherited(ENTRYPOINT_VAR).as_deref()) {
+        set.push((ENTRYPOINT_VAR.into(), name.into()));
+    }
     SidecarEnv { set, remove }
 }
 
 /// Apply shared sidecar overrides in the same order for local and detached children.
 pub fn apply_sidecar_env(command: &mut Command, policy: &SidecarEnv) {
-    // Apply the IDE guard, removals, account, timeout and CLI handoff in that order.
+    // Apply the IDE guard, removals, account, timeout, CLI handoff and entrypoint in that order.
     let mut set = policy.set.iter();
     if let Some((key, value)) = set.next() {
         command.env(key, value);
@@ -1829,52 +1836,137 @@ mod environment_regression {
                     if let Some(cli) = expected_cli {
                         expected.insert(("VERDANDI_CLAUDE_CLI_PATH".into(), Some(cli.into())));
                     }
+                    let inherited = test_inherited(keep, timeout.as_deref());
+                    let what = format!("account={has_account}, keep={keep}, timeout={timeout:?}, cli={cli:?}");
+                    // `sdk` sets no name: these tables are the rest of the environment, which the name
+                    // (`the_entrypoint_is_eitri_only_where_nothing_is_inherited`) does not change.
                     if policy_only {
                         expected.remove(&(
                             "VERDANDI_CLAUDE_SIDECAR_SOCKET".into(),
                             Some("/srv/project/socket".into()),
                         ));
-                        let expected_policy = SidecarEnv {
-                            set: expected
-                                .iter()
-                                .filter_map(|(key, value)| value.as_ref().map(|value| (key.clone(), value.clone())))
-                                .collect(),
-                            remove: expected
-                                .iter()
-                                .filter(|(_, value)| value.is_none())
-                                .map(|(key, _)| key.clone())
-                                .collect(),
-                        };
-                        let inherited = |key: &str| (key == "BASH_MAX_TIMEOUT_MS").then(|| timeout.clone()).flatten();
-                        let mut policy =
-                            sidecar_env_policy(&inherited, has_account.then_some("example-account"), keep, cli);
-                        policy.set.sort();
-                        policy.remove.sort();
                         assert_eq!(
-                            policy, expected_policy,
-                            "account={has_account}, keep={keep}, timeout={timeout:?}, cli={cli:?}"
+                            sorted(sidecar_env_policy(
+                                &inherited,
+                                has_account.then_some("example-account"),
+                                keep,
+                                cli,
+                                ClaudeEntrypoint::Sdk,
+                            )),
+                            policy_of(&expected),
+                            "{what}"
                         );
                         continue;
                     }
-                    let actual = sidecar_command_for(
+                    let actual = command_env(sidecar_command_for(
                         Path::new("/srv/project/sidecar"),
                         &[],
                         &socket,
                         has_account.then_some(&account),
-                        keep,
-                        timeout.as_deref(),
+                        &inherited,
                         cli,
-                    )
-                    .get_envs()
-                    .map(|(key, value)| (key.to_os_string(), value.map(OsStr::to_os_string)))
-                    .collect();
-                    assert_eq!(
-                        expected, actual,
-                        "account={has_account}, keep={keep}, timeout={timeout:?}, cli={cli:?}"
-                    );
+                        ClaudeEntrypoint::Sdk,
+                    ));
+                    assert_eq!(expected, actual, "{what}");
                 }
             }
         }
+    }
+
+    /// The name the CLI runs under, for each choice and each way the person's environment holds the variable: the
+    /// label only where nothing is inherited and the choice is `eitri`; an inherited value, empty included, is never
+    /// replaced, and `sdk` sets nothing. The rest of the environment is the tables' above, unchanged by the name.
+    #[test]
+    fn the_entrypoint_is_eitri_only_where_nothing_is_inherited() {
+        use ClaudeEntrypoint::{Eitri, Sdk};
+        let socket = crate::socket_path::in_dir(Path::new("/srv/project"), "socket").unwrap();
+        for (entrypoint, theirs, expected) in [
+            (Eitri, None, Some("eitri")),
+            (Sdk, None, None),
+            (Eitri, Some("cli"), None),
+            (Eitri, Some(""), None),
+            (Sdk, Some("theirs"), None),
+        ] {
+            let what = format!("entrypoint={entrypoint:?}, theirs={theirs:?}");
+            let base = test_inherited(false, None);
+            let inherited = |key: &str| match key {
+                ENTRYPOINT_VAR => theirs.map(OsString::from),
+                _ => base(key),
+            };
+            let named = |set: &[(OsString, OsString)]| -> Vec<OsString> {
+                set.iter()
+                    .filter(|(key, _)| key == ENTRYPOINT_VAR)
+                    .map(|(_, value)| value.clone())
+                    .collect()
+            };
+            let expected: Vec<OsString> = expected.map(OsString::from).into_iter().collect();
+            let policy = sidecar_env_policy(&inherited, None, false, None, entrypoint);
+            assert_eq!(named(&policy.set), expected, "{what}: the policy");
+            assert!(
+                !policy.remove.iter().any(|key| key == ENTRYPOINT_VAR),
+                "{what}: never removed"
+            );
+            let mut without = sidecar_env_policy(&inherited, None, false, None, Sdk);
+            without
+                .set
+                .extend(expected.iter().map(|name| (ENTRYPOINT_VAR.into(), name.clone())));
+            assert_eq!(sorted(policy), sorted(without), "{what}: nothing else differs");
+            let command = sidecar_command_for(
+                Path::new("/srv/project/sidecar"),
+                &[],
+                &socket,
+                None,
+                &inherited,
+                None,
+                entrypoint,
+            );
+            // `get_envs` shows a removal as `None`: an inherited value must be neither replaced nor removed.
+            let on_command: Vec<Option<OsString>> = command
+                .get_envs()
+                .filter(|(key, _)| *key == ENTRYPOINT_VAR)
+                .map(|(_, value)| value.map(OsStr::to_os_string))
+                .collect();
+            let expected_on_command: Vec<Option<OsString>> = expected.iter().cloned().map(Some).collect();
+            assert_eq!(on_command, expected_on_command, "{what}: the command");
+        }
+    }
+
+    fn sorted(mut policy: SidecarEnv) -> SidecarEnv {
+        policy.set.sort();
+        policy.remove.sort();
+        policy
+    }
+
+    fn policy_of(expected: &BTreeSet<(OsString, Option<OsString>)>) -> SidecarEnv {
+        SidecarEnv {
+            set: expected
+                .iter()
+                .filter_map(|(key, value)| value.as_ref().map(|value| (key.clone(), value.clone())))
+                .collect(),
+            remove: expected
+                .iter()
+                .filter(|(_, value)| value.is_none())
+                .map(|(key, _)| key.clone())
+                .collect(),
+        }
+    }
+
+    fn command_env(command: Command) -> BTreeSet<(OsString, Option<OsString>)> {
+        command
+            .get_envs()
+            .map(|(key, value)| (key.to_os_string(), value.map(OsStr::to_os_string)))
+            .collect()
+    }
+}
+
+/// An inherited environment for the tests of [`sidecar_command_for`]: the test-seam switch and
+/// `BASH_MAX_TIMEOUT_MS` as given, and nothing else set.
+#[cfg(test)]
+fn test_inherited(keep_test_seams: bool, bash_max_timeout: Option<&OsStr>) -> impl Fn(&str) -> Option<OsString> + '_ {
+    move |key: &str| match key {
+        TEST_SEAMS_VAR => keep_test_seams.then(|| "1".into()),
+        "BASH_MAX_TIMEOUT_MS" => bash_max_timeout.map(OsStr::to_os_string),
+        _ => None,
     }
 }
 
@@ -2900,15 +2992,23 @@ mod tests {
             &[],
             &socket,
             None,
-            false,
-            None,
+            &test_inherited(false, None),
             Some(Path::new("/home/u/.local/bin/claude")),
+            ClaudeEntrypoint::Eitri,
         );
         assert_eq!(
             cli_path_of(&command),
             Some(Some(std::ffi::OsString::from("/home/u/.local/bin/claude")))
         );
-        let command = sidecar_command_for(program, &[], &socket, None, false, None, None);
+        let command = sidecar_command_for(
+            program,
+            &[],
+            &socket,
+            None,
+            &test_inherited(false, None),
+            None,
+            ClaudeEntrypoint::Eitri,
+        );
         assert_eq!(cli_path_of(&command), None);
         // What the lookup hands over for each answer: only an install place.
         use super::super::cli_locate::{sidecar_cli_path, ClaudeCli};
@@ -2984,9 +3084,9 @@ mod tests {
                 &[],
                 Path::new("/never/bound"),
                 None,
-                keep_test_seams,
+                &test_inherited(keep_test_seams, None),
                 None,
-                None,
+                ClaudeEntrypoint::Eitri,
             );
             let env: Vec<_> = command.get_envs().collect();
             assert!(env.contains(&(OsStr::new("CLAUDE_CODE_AUTO_CONNECT_IDE"), Some(OsStr::new("false")))));
@@ -3001,9 +3101,9 @@ mod tests {
                 &[],
                 Path::new("/never/bound"),
                 None,
-                keep_test_seams,
+                &test_inherited(keep_test_seams, None),
                 None,
-                None,
+                ClaudeEntrypoint::Eitri,
             );
             assert!(command
                 .get_envs()
@@ -3019,9 +3119,9 @@ mod tests {
                 &[],
                 Path::new("/never/bound"),
                 None,
-                keep_test_seams,
+                &test_inherited(keep_test_seams, None),
                 None,
-                None,
+                ClaudeEntrypoint::Eitri,
             );
             let env: Vec<_> = command.get_envs().collect();
             assert!(env.contains(&(OsStr::new("BASH_MAX_TIMEOUT_MS"), Some(OsStr::new("2147483647")))));
@@ -3039,9 +3139,9 @@ mod tests {
                 &[],
                 Path::new("/never/bound"),
                 None,
-                false,
-                Some(value),
+                &test_inherited(false, Some(value)),
                 None,
+                ClaudeEntrypoint::Eitri,
             );
             let env: Vec<_> = command.get_envs().collect();
             assert!(env.contains(&(OsStr::new("BASH_MAX_TIMEOUT_MS"), Some(value))));
@@ -3081,7 +3181,15 @@ mod tests {
         let socket = crate::socket_path::sidecar_socket(Path::new("/tmp"), "watch-test").unwrap();
         let program = Path::new("/usr/lib/eitri/verdandi-claude-sidecar");
         for keep in [false, true] {
-            let command = sidecar_command_for(program, &[], &socket, None, keep, None, None);
+            let command = sidecar_command_for(
+                program,
+                &[],
+                &socket,
+                None,
+                &test_inherited(keep, None),
+                None,
+                ClaudeEntrypoint::Eitri,
+            );
             let removed: Vec<_> = command
                 .get_envs()
                 .filter(|(k, _)| k.to_string_lossy() == PARENT_WATCH_VAR)
@@ -3099,11 +3207,19 @@ mod tests {
         let socket = crate::socket_path::sidecar_socket(Path::new("/tmp"), "seam-test").unwrap();
         let program = Path::new("/usr/lib/eitri/verdandi-claude-sidecar");
         let removed = |keep: bool| -> Vec<String> {
-            sidecar_command_for(program, &[], &socket, None, keep, None, None)
-                .get_envs()
-                .filter(|(_, v)| v.is_none())
-                .map(|(k, _)| k.to_string_lossy().into_owned())
-                .collect()
+            sidecar_command_for(
+                program,
+                &[],
+                &socket,
+                None,
+                &test_inherited(keep, None),
+                None,
+                ClaudeEntrypoint::Eitri,
+            )
+            .get_envs()
+            .filter(|(_, v)| v.is_none())
+            .map(|(k, _)| k.to_string_lossy().into_owned())
+            .collect()
         };
         let by_default = removed(false);
         for var in TEST_SEAM_VARS {
@@ -3135,9 +3251,9 @@ mod tests {
             &[],
             &socket,
             None,
-            false,
+            &test_inherited(false, None),
             None,
-            None,
+            ClaudeEntrypoint::Eitri,
         );
         let keys: Vec<String> = command
             .get_envs()
@@ -3150,6 +3266,7 @@ mod tests {
             vec![
                 "BASH_MAX_TIMEOUT_MS".to_string(),
                 "CLAUDE_CODE_AUTO_CONNECT_IDE".to_string(),
+                "CLAUDE_CODE_ENTRYPOINT".to_string(),
                 "VERDANDI_CLAUDE_EXTRA_MCP_SERVERS".to_string(),
                 "VERDANDI_CLAUDE_SIDECAR_FAULT_DROP_WATCH_AFTER".to_string(),
                 "VERDANDI_CLAUDE_SIDECAR_PARENT_WATCH".to_string(),
@@ -4385,9 +4502,9 @@ mod tests {
             &[PathBuf::from("30")],
             Path::new("/never/bound"),
             None,
-            false,
+            &test_inherited(false, None),
             None,
-            None,
+            ClaudeEntrypoint::Eitri,
         );
         let mut child = command.spawn().unwrap();
         let pid = child.id() as libc::pid_t;

@@ -132,8 +132,8 @@ const turn = (n: number, over: Record<string, unknown> = {}) => ({
   n, turnId: `t${n}`, startedAt: T0 + n * 1000, endedAt: T0 + n * 1000 + 500, state: "ok", late: false, overlappedNext: false, overlappedTab: false, reason: null, ...over,
 });
 const FILES = [
-  { path: "core/src/x.rs", added: 41, removed: 6, origin: "agent", binary: false, tooLarge: false, nested: false },
-  { path: "Cargo.lock", added: 7, removed: 7, origin: "workspace", binary: false, tooLarge: false, nested: false },
+  { path: "core/src/x.rs", added: 41, removed: 6, origin: "agent", binary: false, tooLarge: false, nested: false, ignored: false },
+  { path: "Cargo.lock", added: 7, removed: 7, origin: "workspace", binary: false, tooLarge: false, nested: false, ignored: false },
 ];
 const reviewEnvelope = (requestId: unknown, over: Record<string, unknown> = {}) => ({
   kind: "review", requestId, tab: 1, scope: "turn", current: 7, turns: [turn(6), turn(7)], files: FILES,

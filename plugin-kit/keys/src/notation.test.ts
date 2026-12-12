@@ -47,6 +47,25 @@ describe("key notation", () => {
     expect(parseNotation(text)).toBeNull();
   });
 
+  // The character a key produced names it: a layout that needs Shift for `/`, `=` or a digit still gives that key.
+  it.each([["/"], ["="], ["1"], ["5"], ["0"], ["-"], [";"], ["["], ["ß"], ["é"]])(
+    "reads %s typed with Shift (a non-US layout) as the plain key a binding names", (key) => {
+      const typed = strokeOf(new KeyboardEvent("keydown", { key, shiftKey: true }));
+      expect(typed).toEqual({ key, ctrl: false, shift: false });
+      expect([typed]).toEqual(parseNotation(key));
+    },
+  );
+
+  it("keeps Shift on named keys and Space, and the capital letter as the Shift of a letter", () => {
+    expect(strokeOf(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true }))).toEqual({ key: "Tab", ctrl: false, shift: true });
+    expect(strokeOf(new KeyboardEvent("keydown", { key: " ", shiftKey: true }))).toEqual({ key: " ", ctrl: false, shift: true });
+    expect(strokeOf(new KeyboardEvent("keydown", { key: "G", shiftKey: true }))).toEqual(parseNotation("G")![0]);
+    // Caps Lock with Shift gives a lower-case letter: the key is that letter.
+    expect(strokeOf(new KeyboardEvent("keydown", { key: "g", shiftKey: true }))).toEqual(parseNotation("g")![0]);
+    // A character a US layout types with Shift is the same key whether or not Shift is reported.
+    expect(strokeOf(new KeyboardEvent("keydown", { key: "?" }))).toEqual(parseNotation("?")![0]);
+  });
+
   it("normalizes shifted control letters", () => {
     expect(strokeOf(new KeyboardEvent("keydown", { key: "X", ctrlKey: true, shiftKey: true })))
       .toEqual({ key: "x", ctrl: true, shift: true });

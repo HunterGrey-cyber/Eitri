@@ -210,6 +210,9 @@ pub fn offer(w: &mut Window, cx: &Cx, win: WinId, peer: PeerId, follow: bool, sw
     }
 }
 
+/// Why a workspace showing no module that moves (the editor never does) stays when moved on its own.
+pub(super) const NOTHING_MOVES_TEXT: &str = "nothing in this workspace moves to the other window";
+
 fn start(
     w: &mut Window,
     cx: &Cx,
@@ -258,6 +261,13 @@ fn start(
             requests.push((module, None));
         }
     }
+    if requests.is_empty() && swap.is_none() {
+        // A plain move with no part would settle as soon as its packet was handed to the link, which takes a packet
+        // and drops it once the link has ended: the source would delete a workspace nothing confirmed arriving. A
+        // swap's half waits for the other half, whose answer proves the link carried this one.
+        refuse(w, win, NOTHING_MOVES_TEXT, batch);
+        return None;
+    }
     if requests.len() > GROUP_LIMIT {
         refuse(w, win, "too many modules to move in one workspace", batch);
         return None;
@@ -266,6 +276,12 @@ fn start(
     let active_key = active;
     if let Some(object) = tree.as_object_mut() {
         object.remove("moved_tabs");
+    }
+    if !packet_fits(&name, &tree, requests.len()) {
+        // Refused before any module is offered: a module that left with no packet behind it would arrive there as a
+        // plain move, and the source would then delete a workspace the other window never made.
+        refuse(w, win, "a workspace tree is too large", batch);
+        return None;
     }
     let p = w.peer_mut(peer)?;
     p.groups.next += 1;
@@ -284,12 +300,25 @@ fn start(
         move_order: BTreeMap::new(),
         immediate: Vec::new(),
     };
-    offer_group(w, cx, win, peer, group, g, requests, batch);
-    Some(group)
+    // A packet that never left asks for no swap (`offer_group` drops the group's wait for one): it settles as refused.
+    offer_group(w, cx, win, peer, group, g, requests, batch).then_some(group)
+}
+
+/// Whether the group's packet for a workspace of `moves` modules fits what the link carries: `workspace_move` travels
+/// as one packet, so its frame is checked with the largest ids it can hold.
+fn packet_fits(name: &str, tree: &serde_json::Value, moves: usize) -> bool {
+    crate::window_link::msg::frame(&Msg::WorkspaceMove {
+        group: u64::MAX,
+        name: name.to_owned(),
+        tree: tree.clone(),
+        moves: vec![u64::MAX; moves],
+        swap: Some(u64::MAX),
+    })
+    .is_ok()
 }
 
 /// Every module is offered at once and the packet follows: a workspace waits for no turn, so a chat whose running
-/// turn cannot move live stays, as any refusal does.
+/// turn cannot move live stays, as any refusal does. `false` when the packet could not be sent.
 fn offer_group(
     w: &mut Window,
     cx: &Cx,
@@ -299,7 +328,7 @@ fn offer_group(
     mut g: Group,
     requests: Vec<(ModuleId, Option<TabId>)>,
     batch: &mut Batch,
-) {
+) -> bool {
     for (order, (module, tab)) in requests.into_iter().enumerate() {
         let facts = match tab {
             Some(tab) => Some(cx.reads.tab_move(win, tab)),
@@ -334,38 +363,87 @@ fn offer_group(
                 .push((label(&module, tab), "the module could not be offered".into())),
         }
     }
+    let mut unsent = None;
     if !g.published {
         g.ids.sort_by_key(|id| g.move_order[id]);
-        let mut state = WorkspaceMove::new(
+        let packet = Msg::WorkspaceMove {
+            group,
+            name: g.state.name().to_owned(),
+            tree: g.tree.clone(),
+            moves: g.ids.iter().map(|id| id.0).collect(),
+            swap: g.swap,
+        };
+        unsent = with_peer(w, peer, |_, p| p.port.send(packet, None).err()).flatten();
+        g.published = true;
+        // One slot per part, keyed by its move (then the refusals, in order): the base view's tabs share one
+        // label, and a slot shared by two would settle the group at the first tab's verdict. A packet that did not
+        // leave is one more part, refused, so even a group with no module keeps its workspace.
+        let unsent_why = unsent
+            .as_ref()
+            .map(|err| format!("the workspace could not be sent: {err}"));
+        let mut state = WorkspaceMove::labelled(
             g.state.name(),
             g.ids
                 .iter()
-                .map(|id| g.labels[id].clone())
-                .chain(g.immediate.iter().map(|(m, _)| m.clone())),
+                .map(|id| (part_key(*id), g.labels[id].clone()))
+                .chain(
+                    g.immediate
+                        .iter()
+                        .enumerate()
+                        .map(|(n, (label, _))| (immediate_key(n), label.clone())),
+                )
+                .chain(
+                    unsent_why
+                        .iter()
+                        .map(|_| (UNSENT_KEY.to_owned(), "the workspace".to_owned())),
+                ),
         );
-        for (module, why) in &g.immediate {
-            state.record(module, Verdict::Refused(why.clone()));
+        for (n, (_, why)) in g.immediate.iter().enumerate() {
+            state.record(&immediate_key(n), Verdict::Refused(why.clone()));
+        }
+        if let Some(why) = &unsent_why {
+            state.record(UNSENT_KEY, Verdict::Refused(why.clone()));
         }
         g.state = state;
-        with_peer(w, peer, |w, p| {
-            send(
-                w,
-                p,
-                Msg::WorkspaceMove {
-                    group,
-                    name: g.state.name().to_owned(),
-                    tree: g.tree.clone(),
-                    moves: g.ids.iter().map(|id| id.0).collect(),
-                    swap: g.swap,
-                },
-            )
-        });
-        g.published = true;
+    }
+    let ids = g.ids.clone();
+    if unsent.is_some() {
+        // No swap request follows a packet that never left, so nothing would answer one: the group settles alone.
+        g.swap = None;
     }
     if let Some(p) = w.peer_mut(peer) {
         p.groups.groups.insert(group, g);
     }
+    if let Some(err) = &unsent {
+        // The other window never hears of the workspace, so its modules would arrive there as plain moves and the
+        // source would delete a workspace that was never made. Every move is given up while it is still an offer;
+        // their refusals settle the group, and the source keeps its workspace.
+        // The group's settled toast says it once for all of them.
+        w.warn(format!("[move] workspace_move could not be sent: {err}"));
+        let why = format!("the workspace could not be sent: {err}");
+        with_peer(w, peer, |w, p| {
+            for id in ids {
+                give_up_quietly(w, p, win, id, &why, batch);
+            }
+            rearm(w, p);
+        });
+    }
+    unsent.is_none()
 }
+
+/// The key of move `id`'s slot in its group's [`WorkspaceMove`]. Ids are handed out in the offer's order, and the
+/// padding keeps that order among the slots and in the refusals a settled group lists.
+fn part_key(id: MoveId) -> String {
+    format!("move-{:020}", id.0)
+}
+
+/// The key of the `n`th refusal that never became a move, after every move's.
+fn immediate_key(n: usize) -> String {
+    format!("refused-{n:05}")
+}
+
+/// The key of the part a packet that could not be sent adds to its group, after every other.
+const UNSENT_KEY: &str = "unsent";
 
 /// A peer name and saved tree pass the same bounded reader as local persistence before they reach the layout.
 pub(super) fn receive(
@@ -425,7 +503,7 @@ pub(super) fn receive(
     p.groups.groups.insert(
         group,
         Group {
-            state: WorkspaceMove::new(&name, ids.iter().map(|id| id.0.to_string())),
+            state: WorkspaceMove::new(&name, ids.iter().map(|id| part_key(*id))),
             tree,
             ids,
             labels: BTreeMap::new(),
@@ -533,10 +611,7 @@ fn progress_peer(w: &mut Window, cx: &Cx, win: WinId, peer: PeerId, batch: &mut 
         for g in p.groups.groups.values_mut() {
             for id in &g.ids {
                 if let Some(outcome) = p.groups.outcomes.get(id) {
-                    g.state.record(
-                        &g.labels.get(id).cloned().unwrap_or_else(|| id.0.to_string()),
-                        outcome.verdict.clone(),
-                    );
+                    g.state.record(&part_key(*id), outcome.verdict.clone());
                 }
             }
         }
