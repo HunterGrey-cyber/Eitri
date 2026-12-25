@@ -352,7 +352,7 @@ file in your nvim.
 
 ## Stability
 
-0.4.1 is an early release and not yet stable: expect rough edges. The `init.lua` API and the default keys may change
+0.4.2 is an early release and not yet stable: expect rough edges. The `init.lua` API and the default keys may change
 during 0.x. Eitri has been tried with Claude Code 2.1.302, 2.1.311 and 2.1.322; other versions have not been
 tried yet. Reports are welcome.
 

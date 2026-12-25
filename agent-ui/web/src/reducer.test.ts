@@ -33,7 +33,7 @@ it("desk_reducer_unchanged_without_the_hook", () => {
   const before = initialState();
   const event = { type: "future_event" } as unknown as AgentDomainEvent;
   expect(applyEvent(before, event)).toEqual({ ...before, nextSeq: 1 });
-  expect(warn).toHaveBeenCalledWith("agent-ui: completely unhandled event shape from Rust", event);
+  expect(warn).toHaveBeenCalledWith("agent-ui: unhandled event", event);
   const onUnknown = vi.fn();
   expect(applyEvent(before, event, onUnknown)).toEqual(applyEvent(before, event));
   expect(onUnknown).toHaveBeenCalledWith(event);

@@ -22,6 +22,16 @@ describe("keepTyped", () => {
   it("keeps a message queued from the box once, not twice", () => {
     expect(keepTyped("q\n\nq", ["q"], "")).toBe("q");
   });
+  it("never puts a ! line ahead of the box's words", () => {
+    expect(keepTyped("!sleep 60", [], "make clean")).toBe("make clean\n\n!sleep 60");
+    expect(keepTyped("!pwd\n\n!date", ["!date"], "make clean")).toBe("make clean\n\n!pwd");
+  });
+  it("replaces or drops the stale copy where a ! line follows it", () => {
+    expect(keepTyped("old\n\n!pwd", ["old"], "new")).toBe("new\n\n!pwd");
+    expect(keepTyped("old\n\n!pwd", ["old"], "")).toBe("!pwd");
+    expect(keepTyped("q1\n\nold\n\n!pwd", ["old"], "new")).toBe("q1\n\n!pwd\n\nnew");
+    expect(keepTyped("so old\n\n!pwd", ["old"], "new")).toBe("so old\n\n!pwd\n\nnew");
+  });
   it("adds the box when the host never had it", () => {
     expect(keepTyped("", [], "r1")).toBe("r1");
     expect(keepTyped("q1", [], "w2")).toBe("q1\n\nw2");

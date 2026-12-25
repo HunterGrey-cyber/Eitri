@@ -274,6 +274,11 @@ pub enum MoveRefusedWhy {
     /// A message waiting to be sent carries images, whose bytes are this window's: one in its queue, a first message
     /// waiting for its start, or a sent one the CLI may still hand back.
     QueuedImages,
+    /// A `!` line of the tab runs in this window ([`SHELL_LINE_HOLDS_THE_TAB`]).
+    ShellLineRuns,
+    /// A `!` line of the tab waits to run: its mark is this window's, so the other window would send its words to the
+    /// agent instead of running it.
+    ShellLineWaits,
 }
 
 impl MoveRefusedWhy {
@@ -305,6 +310,8 @@ impl std::fmt::Display for MoveRefusedWhy {
             MoveRefusedWhy::QueuedImages => {
                 f.write_str("a message waiting to be sent carries images: send it or take it back first")
             }
+            MoveRefusedWhy::ShellLineRuns => f.write_str(SHELL_LINE_HOLDS_THE_TAB),
+            MoveRefusedWhy::ShellLineWaits => f.write_str(SHELL_LINE_WAITS),
         }
     }
 }
@@ -1290,6 +1297,10 @@ impl TabSet {
         if t.pending_handoff.is_some() {
             return Some(MoveRefusedWhy::TerminalHandoff);
         }
+        // A line runs in this process: the tab's removal here would kill it, and its report would reach no one.
+        if self.shell_line_runs(tab) {
+            return Some(MoveRefusedWhy::ShellLineRuns);
+        }
         // A move into or out of plan mode that the tab has not settled: the reply to its switch is still to be
         // read here, or the session executes again and the tab has not taken up its mode yet. The session's own
         // `Entering`/`Leaving` is refused by the conversation's freeze.
@@ -1321,6 +1332,9 @@ impl TabSet {
             || !self.parked_images(tab).is_empty()
         {
             return Some(MoveRefusedWhy::QueuedImages);
+        }
+        if self.shell_line_waits(tab) {
+            return Some(MoveRefusedWhy::ShellLineWaits);
         }
         match &t.backend {
             TabBackend::Starting(_) => Some(MoveRefusedWhy::Starting),

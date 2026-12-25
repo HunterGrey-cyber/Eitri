@@ -4,6 +4,7 @@ import { Row } from "./Row";
 import { SearchBar } from "./SearchBar";
 import {
   REVIEW_KEY_LINE,
+  SESSION_KEY_LINE,
   clock,
   commentsUnder,
   counts,
@@ -240,7 +241,7 @@ export const ReviewOverlay = forwardRef<HTMLDivElement, Props>(function ReviewOv
         </div>
       )}
       {state.status !== null && <div className="review-status">{state.status}</div>}
-      <footer className="review-keys">{REVIEW_KEY_LINE}</footer>
+      <footer className="review-keys">{envelope?.scope === "session" ? SESSION_KEY_LINE : REVIEW_KEY_LINE}</footer>
     </div>
   );
 });

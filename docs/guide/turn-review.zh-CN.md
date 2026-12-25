@@ -1,5 +1,5 @@
 [English](turn-review.md) | 简体中文
-<!-- translated-from: turn-review.md sha256=6298b423e54a61d81de42bdae22e54eccf050f2a2181def1f973c8dc90588940 -->
+<!-- translated-from: turn-review.md sha256=c43f8f787c8a526fa25d0202249bbd78cddf46c8cb4062d5e4a581011548c6cb -->
 
 # 审阅一个回合
 
@@ -72,7 +72,9 @@ agent 在你的项目上工作之后，回合审阅回答一个问题：在那�
 
 ## 还原和撤销
 
-在一个 hunk 上按 `x`，把那个 hunk 的行放回回合之前的样子（在会话视图里，是放回会话第一个回合之前的样子）。在文件行上按 `x` 还原整个文件，并且先问一句：`revert the whole file <path> to before turn N? y/n`。回合创建的文件会被删除，回合删除的文件会带着它原来的权限位回来，链接会作为链接回来。二进制文件、回合创建或删除的文件，以及符号链接，只能整个还原：在它们的 hunk 上按 `x` 会被拒绝，并说明原因。
+在一个 hunk 上按 `x`，把那个 hunk 的行放回回合之前的样子。在文件行上按 `x` 还原整个文件，并且先问一句：`revert the whole file <path> to before turn N? y/n`。回合创建的文件会被删除，回合删除的文件会带着它原来的权限位回来，链接会作为链接回来。二进制文件、回合创建或删除的文件，以及符号链接，只能整个还原：在它们的 hunk 上按 `x` 会被拒绝，并说明原因。
+
+在整个会话的视图里，`x` 不还原任何东西，hunk 和文件都不行。那个视图显示会话开始以来改动的一切，所以里面可能有你自己在两个回合之间保存的修改和新建的文件。页脚会写 `the whole session can include your own edits, so x takes nothing back here; press S, then take changes back turn by turn`：按 `S` 回到一个回合，用 `[` 和 `]` 去别的回合，在那里 `x` 可以用。从最新的回合开始，因为后面的回合又改过的行不会被还原。
 
 被还原的 hunk 或文件会标上 `reverted`。`u` 撤销在这里做的最后一次还原，把文件逐字节放回去，权限位也包括在内；那个标记随后写 `reverted, undone`。除非下面每一条都成立，否则这两个键都不会写入任何东西，有某一条不成立时，页脚会说是哪一条：
 

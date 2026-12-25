@@ -1,3 +1,4 @@
+import { vi } from "vitest";
 import type { PanelBinding, PanelTable } from "./keymap";
 
 /** One binding, defaulting its `desc` to the action name and its `source` to "default" -- shared
@@ -34,3 +35,33 @@ export const TABLE: PanelTable = {
     { keys: ["<leader>", "f"], label: "+new" },
   ],
 };
+
+/** The hint line draws words only once it has a width, which jsdom never gives it: call this before the
+ *  render, and what it returns after it. Undone by `vi.unstubAllGlobals()`. */
+export function stubBandWidth(): (container: HTMLElement) => void {
+  type Rec = { callback: ResizeObserverCallback; observed: Element[] };
+  const observers: Rec[] = [];
+  class FakeResizeObserver {
+    private record: Rec;
+    constructor(callback: ResizeObserverCallback) {
+      this.record = { callback, observed: [] };
+      observers.push(this.record);
+    }
+    observe(el: Element) {
+      this.record.observed.push(el);
+    }
+    unobserve() {}
+    disconnect() {}
+  }
+  vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+  return (container: HTMLElement) => {
+    const band = container.querySelector(".status-band");
+    const measure = container.querySelector(".band-measure");
+    for (const o of observers) {
+      for (const el of o.observed) {
+        if (el === band) o.callback([{ target: el, contentRect: { width: 1400 } } as unknown as ResizeObserverEntry], {} as ResizeObserver);
+        if (el === measure) o.callback([{ target: el, contentRect: { width: 7.2 } } as unknown as ResizeObserverEntry], {} as ResizeObserver);
+      }
+    }
+  };
+}

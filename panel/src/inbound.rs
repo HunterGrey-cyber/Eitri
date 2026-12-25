@@ -1338,6 +1338,16 @@ pub(super) fn handle_inbound_message(
                 refuse(&mut out, eitri_core::tab_set::MOVING);
                 return out;
             }
+            // A `!` line runs in this window and would be killed with the session it reports to; one still waiting
+            // would run later against whatever session the tab gets next.
+            if state.tabs.shell_line_runs(tab) {
+                refuse(&mut out, eitri_core::tab_set::SHELL_LINE_HOLDS_THE_TAB);
+                return out;
+            }
+            if state.tabs.shell_line_waits(tab) {
+                refuse(&mut out, eitri_core::tab_set::SHELL_LINE_WAITS);
+                return out;
+            }
             // The command is built from canonical state FIRST, while the session is still readable
             // -- ownership moves to the shutdown worker below and nothing here can read it after
             // that. Owned values rather than borrows because `prepare_handoff` is a pure function
@@ -2845,6 +2855,76 @@ mod tests {
         });
         assert!(provider.turns().is_empty());
         assert_eq!(provider.interrupts(), 0);
+        shut_down_every_tab(&handle);
+    }
+
+    /// Words typed while a line ran are never joined to it when it is stopped: Enter would run them as part of the
+    /// line. The page takes the line only into an empty box, and the prompt history has it either way.
+    #[test]
+    fn a_stopped_line_goes_back_only_into_an_empty_box_and_stays_in_the_history() {
+        agent::state_dirs::redirect_state_to_a_test_root();
+        let dir = agent::state_dirs::test_workspace_dir("panel-shell-stop-words");
+        let (handle, page, _second) = handle_with_two_pages();
+        {
+            let mut state = handle.state.borrow_mut();
+            state.project_dir = dir.clone();
+            state.history_writer =
+                eitri_core::prompt_history::HistoryWriter::new(Some(dir.join("history")), dir.clone());
+        }
+        let (tab, _provider) = live_tab(&handle, &dir);
+        handle.tick();
+        handle.page_message(ViewId::BASE, &message("run_shell", "r1", tab, "!sleep 20"));
+        let interrupt = serde_json::json!({ "type": "interrupt", "request_id": "i1", "tab": tab.0 }).to_string();
+        handle.page_message(ViewId::BASE, &interrupt);
+        let put_back = || {
+            let shown: Vec<serde_json::Value> = page.sent.borrow().iter().map(|p| json_of(p)).collect();
+            shown.into_iter().find(|v| v["kind"] == "queue_taken")
+        };
+        tick_handle_until(&handle, "the line put back", || put_back().is_some());
+        assert_eq!(put_back().unwrap()["intoEmpty"], true, "{:?}", put_back());
+        assert!(handle.state.borrow().history.contains(&"!sleep 20".to_string()));
+        shut_down_every_tab(&handle);
+    }
+
+    /// A `!` line that runs, or waits for its turn, keeps its tab from a terminal, and the page that asked is told why.
+    #[test]
+    fn a_bang_line_keeps_its_tab_from_a_terminal_and_says_so() {
+        agent::state_dirs::redirect_state_to_a_test_root();
+        let dir = agent::state_dirs::test_workspace_dir("panel-shell-handoff");
+        let (handle, page, _second) = handle_with_two_pages();
+        handle.state.borrow_mut().project_dir = dir.clone();
+        let (tab, provider) = live_tab(&handle, &dir);
+        provider.open_session("s-1", &dir);
+        tick_handle_until(&handle, "the session", || {
+            let state = handle.state.borrow();
+            state.tabs.get(tab).unwrap().provider_session_id().is_some()
+        });
+        let handoff = |id: &str| {
+            let ask = serde_json::json!({ "type": "handoff_to_terminal", "request_id": id, "tab": tab.0 });
+            handle.page_message(ViewId::BASE, &ask.to_string());
+            result_for(&page.sent.borrow(), id)
+        };
+        handle
+            .state
+            .borrow_mut()
+            .tabs
+            .queue_shell_line(tab, "!sleep 20", 1)
+            .unwrap();
+        let queued = handoff("h1");
+        assert!(
+            matches!(&queued, Some(Err(why)) if why.contains("`!` line waits")),
+            "{queued:?}"
+        );
+        assert!(handle.state.borrow_mut().tabs.flush_queue(tab).is_some());
+        assert!(handle.state.borrow().tabs.shell_line_runs(tab));
+        let running = handoff("h2");
+        assert!(
+            matches!(&running, Some(Err(why)) if why.contains("`!` line is running")),
+            "{running:?}"
+        );
+        let state = handle.state.borrow();
+        assert!(state.tabs.get(tab).unwrap().live().is_some(), "the session stays open");
+        drop(state);
         shut_down_every_tab(&handle);
     }
 

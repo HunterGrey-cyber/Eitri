@@ -73,6 +73,14 @@ describe("composer keys", () => {
     expect(mergeTaken([], "draft")).toBe("draft");
   });
 
+  it("never lets a taken-back ! line lead words typed as a prompt", () => {
+    expect(mergeTaken(["!echo hi"], "make clean")).toBe("make clean\n\n!echo hi");
+    expect(mergeTaken(["!echo hi", "fix it"], "")).toBe("fix it\n\n!echo hi");
+    expect(mergeTaken(["!ls"], "")).toBe("!ls");
+    expect(mergeTaken(["!ls"], "!pwd")).toBe("!ls\n\n!pwd");
+    expect(mergeTaken(["first", "!make test", "third"], "since")).toBe("first\n\n!make test\n\nthird\n\nsince");
+  });
+
   it("lists exactly the keys the composer implements, both ways", () => {
     expect(new Set(INPUT_KEYS.map((row) => row.keys))).toEqual(new Set(COMPOSER_CHORDS));
   });

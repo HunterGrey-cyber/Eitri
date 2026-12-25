@@ -3692,6 +3692,13 @@ pub fn serialize_queue_taken_for_js(tab: crate::tabs::TabId, texts: &[String]) -
     json!({ "kind": "queue_taken", "tab": tab.0, "texts": texts }).to_string()
 }
 
+/// A stopped `!` line given back to the box: a `queue_taken` the page takes only into an empty box (`intoEmpty`).
+/// Joined to words typed since, Enter would run them as part of the line; with words there the line stays in the
+/// prompt history.
+pub fn serialize_shell_put_back_for_js(tab: crate::tabs::TabId, line: &str) -> String {
+    json!({ "kind": "queue_taken", "tab": tab.0, "texts": [line], "intoEmpty": true }).to_string()
+}
+
 /// [`serialize_queue_taken_for_js`] for messages given back with their images: `attachments` lists, for each
 /// text, the tokens of its images in order (they are in the tab's draft again, sent with `draft_attachments`).
 /// Present only when some message had images, so a text-only take-back reads as before.

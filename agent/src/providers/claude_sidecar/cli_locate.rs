@@ -2,8 +2,8 @@
 //!
 //! A Claude tab does not run the CLI itself: the sidecar this process starts does, once, before it binds its
 //! socket. It takes `VERDANDI_CLAUDE_CLI_PATH` when that is set to something other than blanks, else the name
-//! `claude`, and hands that to `spawnSync`, which looks a bare name up on the `PATH` the sidecar inherited from
-//! this process (`sidecar_command` clears neither the environment nor the working directory).
+//! `claude`, and hands that to `spawnSync`, which looks a bare name up on the `PATH` the sidecar has from
+//! this process, its absolute entries only (`sidecar_env_policy`; the working directory is this process's).
 //!
 //! A window started from a desktop launcher or a session manager has that manager's `PATH` (systemd's user
 //! manager gives `/usr/local/bin:/usr/bin`), and the `~/.local/bin` Claude Code's own installer puts `claude` in is
@@ -24,6 +24,7 @@
 //! better than one that is false, and nothing here runs the program.
 
 use crate::installed_cli::{inspect_for_window, npm_prefix, read_user_file, runnable_file, Inspected, NPMRC_CAP};
+use crate::jsonrpc_link::child_path;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
@@ -64,8 +65,6 @@ pub fn failure_names_missing_cli(failure: &str) -> bool {
 pub(crate) const CLI_PATH_VAR: &str = "VERDANDI_CLAUDE_CLI_PATH";
 /// What the sidecar runs when the variable is unset or blank.
 const CLI_NAME: &str = "claude";
-/// What a lookup searches when the environment has no `PATH` at all.
-const DEFAULT_PATH: &str = "/usr/bin:/bin";
 
 /// The variable, trimmed, when it is set to something other than blanks.
 fn named_command(env: &dyn Fn(&str) -> Option<OsString>) -> Option<OsString> {
@@ -77,22 +76,13 @@ fn named_command(env: &dyn Fn(&str) -> Option<OsString>) -> Option<OsString> {
 }
 
 /// Every file `command` can name, in the order a lookup tries them: itself when it holds a `/`, else one per
-/// `PATH` entry, an empty entry being the working directory.
+/// entry of the `PATH` the sidecar gets ([`child_path`]).
 fn candidates(command: &OsStr, path: Option<&OsStr>) -> Vec<PathBuf> {
     if command.as_encoded_bytes().contains(&b'/') {
         return vec![PathBuf::from(command)];
     }
-    let path = path.unwrap_or(OsStr::new(DEFAULT_PATH));
-    std::env::split_paths(path)
-        .map(|dir| {
-            if dir.as_os_str().is_empty() {
-                PathBuf::from(".")
-            } else {
-                dir
-            }
-        })
-        .map(|dir| dir.join(command))
-        .collect()
+    let path = child_path(path).unwrap_or_else(|| path.unwrap_or_default().to_os_string());
+    std::env::split_paths(&path).map(|dir| dir.join(command)).collect()
 }
 
 /// The `claude` a window's sidecar will run.
@@ -100,7 +90,7 @@ fn candidates(command: &OsStr, path: Option<&OsStr>) -> Vec<PathBuf> {
 pub enum ClaudeCli {
     /// `VERDANDI_CLAUDE_CLI_PATH` names a `claude` that is there; the sidecar runs it as it is.
     Named,
-    /// `claude` is on the `PATH` the sidecar inherits.
+    /// `claude` is on the `PATH` the sidecar gets.
     OnPath,
     /// Not on the `PATH`, but where an installer puts it: the sidecar is given this path in the variable.
     Installed(PathBuf),
@@ -174,7 +164,7 @@ pub fn locate_claude_here() -> ClaudeCli {
 
 /// [`locate_claude`] over the caller's environment and this process's file system. Looks at the disk,
 /// so it belongs on a worker. Every environment lookup, including interpreter checks, uses `env`.
-/// Relative command paths and PATH entries (including empty entries and `.`) use this process's cwd.
+/// A relative command path uses this process's cwd; `PATH` entries that are not absolute are passed over.
 pub fn locate_claude_in(env: &dyn Fn(&str) -> Option<OsString>) -> ClaudeCli {
     let path_var = env("PATH");
     locate_claude(
@@ -411,9 +401,14 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_path_entry_is_the_working_directory_and_no_path_is_the_default_one() {
-        let is = files(&["./claude", "/usr/bin/claude"]);
-        assert!(!missing_on(&env_of(&[("PATH", "/x::/y")]), &is));
+    fn an_empty_or_relative_path_entry_is_passed_over_and_no_path_is_the_default_one() {
+        let is = files(&["./claude", "claude", "rel/claude", "/usr/bin/claude"]);
+        for path in ["/x::/y", ":/x", "/x:", "/x:.", "rel:/x"] {
+            assert!(missing_on(&env_of(&[("PATH", path)]), &is), "{path:?}");
+        }
+        for path in ["", ".:rel"] {
+            assert!(!missing_on(&env_of(&[("PATH", path)]), &is), "{path:?}: /usr/bin");
+        }
         assert!(!missing_on(&env_of(&[]), &is));
         assert!(missing_on(&env_of(&[("PATH", "/x")]), &files(&["/usr/bin/claude"])));
     }
@@ -649,7 +644,7 @@ mod tests {
                 None,
             ),
             (
-                "an empty entry is the working directory",
+                "an empty entry, a claude in the working directory",
                 Some(":/nonexistent".into()),
                 None,
                 "cwd",
@@ -856,9 +851,11 @@ mod tests {
 
             let mut probe = Command::new(&node);
             probe.env_clear().current_dir(&cwd).args(["-e", PROBE]);
+            // The sidecar's `PATH`, as `sidecar_env_policy` makes it from the window's.
             if let Some(path) = path {
                 probe.env("PATH", path);
             }
+            crate::jsonrpc_link::keep_absolute_path(&mut probe);
             // What the sidecar passes to `spawnSync`, worked out by Node's side of the rule: the variable trimmed,
             // else `claude`; the variable is what the window hands over when it found an install place.
             let handed = sidecar_cli_path(&located).map(|p| p.display().to_string());

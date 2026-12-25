@@ -40,8 +40,7 @@ const SOCKET_ATTEMPTS: u32 = 4;
 /// unset.
 ///
 /// Always absolute, made so against this process's working directory: the editor is started in the
-/// project root, where a relative name (`./bin/neovide`, or a relative `PATH` entry) would name
-/// another file or none.
+/// project root, where a relative name (`./bin/neovide`) would name another file or none.
 pub fn neovide_program(
     env: &dyn Fn(&str) -> Option<OsString>,
     which: &dyn Fn(&str) -> Option<PathBuf>,
@@ -64,8 +63,9 @@ pub fn neovide_program(
 }
 
 /// The command that starts the editor: `<program> --no-fork -- --listen <sock>` in the project
-/// root, with nothing on stdin and the inherited variables of [`NEOVIDE_ENV_REMOVED`] removed. stdout
-/// and stderr are left to the caller's own.
+/// root, with nothing on stdin, the inherited variables of [`NEOVIDE_ENV_REMOVED`] removed and only the
+/// absolute entries of `PATH`: Neovide looks `nvim` up on it from the project. stdout and stderr are
+/// left to the caller's own.
 pub fn neovide_command(program: &Path, sock: &Path, project_root: &Path) -> Command {
     let mut command = Command::new(program);
     command
@@ -76,6 +76,7 @@ pub fn neovide_command(program: &Path, sock: &Path, project_root: &Path) -> Comm
     for name in NEOVIDE_ENV_REMOVED {
         command.env_remove(name);
     }
+    agent::jsonrpc_link::keep_absolute_path(&mut command);
     command
 }
 
@@ -314,6 +315,35 @@ mod tests {
         for name in ["MYVIMRC", "VIMRUNTIME", "VIM"] {
             assert!(!envs.contains_key(OsStr::new(name)), "{name} must be left alone");
         }
+    }
+
+    /// Neovide looks `nvim` up from the project root: one the project holds is not found.
+    #[test]
+    fn the_editor_finds_no_program_the_project_holds() {
+        if !agent::testkit::environment::in_child(&[("PATH", Some(OsStr::new(":bin:/usr/bin:/bin")))]) {
+            return;
+        }
+        use std::os::unix::fs::PermissionsExt;
+        let root = scratch("path");
+        let project = root.join("project");
+        std::fs::create_dir_all(project.join("bin")).unwrap();
+        for (name, body) in [
+            ("neovide", "eitri-only-here; eitri-only-there; exit 0".to_owned()),
+            (
+                "project/eitri-only-here",
+                format!("echo ran >> '{}'", root.join("ran").display()),
+            ),
+            (
+                "project/bin/eitri-only-there",
+                format!("echo ran >> '{}'", root.join("ran").display()),
+            ),
+        ] {
+            std::fs::write(root.join(name), format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(root.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let mut command = neovide_command(&root.join("neovide"), Path::new("/s"), &project);
+        assert!(command.status().unwrap().success());
+        assert!(!root.join("ran").exists(), "a program of the project ran");
     }
 
     #[test]

@@ -14,7 +14,7 @@ export function applyTheme(vars: ThemeVars, target: StyleTarget = document.docum
   let applied = 0;
   for (const [name, value] of Object.entries(vars)) {
     if (!VARIABLE_NAME.test(name) || typeof value !== "string") {
-      console.warn("agent-ui: ignoring theme variable outside --nv-*", name);
+      console.warn("agent-ui: no --nv-* variable", name);
       continue;
     }
     target.setProperty(name, value);

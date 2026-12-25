@@ -59,6 +59,14 @@ mod own_x_server;
 #[path = "../src/plugin_page.rs"]
 mod plugin_page;
 
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "a subset of page_primary, without its unit tests"
+)]
+#[path = "../src/page_primary.rs"]
+mod page_primary;
+
 #[allow(dead_code, unused_imports)]
 #[path = "../src/editor_hole.rs"]
 mod editor_hole;
@@ -148,6 +156,11 @@ const APP: &str = r#"(async () => {
     document.head.append(tag);
   });
   await report({ imageScript: asScript, imageRan: window.imageRan === true });
+  // The host has just answered, and nobody has touched the page: by selecting it may not write the primary selection.
+  const words = document.createElement("textarea");
+  words.value = "the page's words";
+  document.body.append(words);
+  words.select();
   document.getElementById("ext").click();
   await report({ clicked: true });
   const save = document.createElement("a");
@@ -166,6 +179,9 @@ const APP: &str = r#"(async () => {
   setTimeout(() => { report({ done: location.href }); }, 500);
 })();
 "#;
+
+/// What the window itself put on the primary selection before the page loaded.
+const OWN_SELECTION: &str = "the window's own words";
 
 /// A fresh, canonical scratch root for one run.
 fn scratch_root(label: &str) -> Result<PathBuf, String> {
@@ -279,7 +295,10 @@ fn run(display: &str) -> Result<Vec<String>, String> {
     let window = gtk4::Window::new();
     window.set_title(Some(&window_title()));
     window.set_default_size(800, 600);
+    let primary = gtk4::prelude::WidgetExt::display(&window).primary_clipboard();
+    primary.set_text(OWN_SELECTION);
     let webview = build_with_clock(&spec, hooks, &PageTheme::fallback());
+    page_primary::guard(&webview);
     window.set_child(Some(&webview));
     window.present();
     let page: Rc<dyn PagePort> = Rc::new(plugin_page::WebKitPluginPage(webview.downgrade()));
@@ -348,6 +367,11 @@ fn run(display: &str) -> Result<Vec<String>, String> {
             get("imageScript"),
             get("imageRan")
         ),
+    );
+    let selection = context.block_on(primary.read_text_future()).ok().flatten();
+    all &= check(
+        selection.as_deref() == Some(OWN_SELECTION),
+        format!("what a page's script selects never takes the primary selection: {selection:?}"),
     );
     all &= check(
         opened.borrow().is_empty(),

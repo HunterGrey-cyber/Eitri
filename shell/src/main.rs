@@ -42,6 +42,7 @@ mod nvim_verbs;
 mod onboarding_detect;
 mod onboarding_host;
 mod open_requests;
+mod page_primary;
 mod page_window;
 mod pane_switch;
 mod panel_super;
@@ -916,6 +917,10 @@ fn build_ui(
     nvim_child_env.extend(theme_feed.as_ref().map(|feed| feed.child_env()).unwrap_or_default());
     nvim_child_env.extend(context_feed.as_ref().map(|feed| feed.child_env()).unwrap_or_default());
     nvim_child_env.extend(nvim_keys_feed.as_ref().map(|feed| feed.child_env()).unwrap_or_default());
+    // The fork looks a bare `nvim` up from the project, on the `PATH` set last: only absolute entries may name it.
+    if let Some(path) = eitri_core::nvim_bin::editor_path(&nvim_child_env, std::env::var_os("PATH").as_deref()) {
+        nvim_child_env.push(("PATH".to_owned(), path));
+    }
     let mut nvim_extra_args = theme_feed.as_ref().map(|feed| feed.nvim_args()).unwrap_or_default();
     nvim_extra_args.extend(context_feed.as_ref().map(|feed| feed.nvim_args()).unwrap_or_default());
     // The remote loader as first built, and the program it names: `init.lua` has not run yet, so the language-server

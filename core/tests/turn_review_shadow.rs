@@ -1800,9 +1800,9 @@ fn only_git_rs_builds_git_commands() {
     }
     // `git::user_read_only` runs git with the user's own environment and config, so it is kept to
     // the two read-only questions it exists for: in git.rs its definition, the excludes-file
-    // question and two unit tests; in shadow.rs the common-dir question. Any new caller must be
+    // question and three unit tests; in shadow.rs the common-dir question. Any new caller must be
     // argued for here.
-    let user_read_only_sites: BTreeMap<&str, usize> = [("git.rs", 4), ("shadow.rs", 1)].into_iter().collect();
+    let user_read_only_sites: BTreeMap<&str, usize> = [("git.rs", 5), ("shadow.rs", 1)].into_iter().collect();
     let mut scanned = 0;
     for path in sources {
         scanned += 1;

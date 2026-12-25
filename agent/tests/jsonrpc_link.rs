@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use agent::jsonrpc_link::{
-    resolve_program, Framing, Incoming, JsonRpcLink, LinkError, LinkSpec, OverCapAnswer, OverCapReply, Skipped,
-    MAX_LINE, REQUEST_TOO_LARGE,
+    child_path, resolve_program, Framing, Incoming, JsonRpcLink, LinkError, LinkSpec, OverCapAnswer, OverCapReply,
+    Skipped, MAX_LINE, REQUEST_TOO_LARGE,
 };
 use serde_json::{json, Value};
 
@@ -506,6 +506,62 @@ fn resolve_program_skips_relative_path_entries() {
         resolve_program(OsStr::new("codex"), None, files(&["/usr/bin/codex"])),
         None
     );
+}
+
+#[test]
+fn a_childs_path_keeps_the_absolute_entries_byte_for_byte() {
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+    let child = |path: &[u8]| child_path(Some(OsStr::from_bytes(path))).map(OsString::into_vec);
+    assert_eq!(child(b":/a\xff/:b::/c//d:."), Some(b"/a\xff/:/c//d".to_vec()));
+    for absolute in [&b"/a:/c"[..], b"/a/", b"/a\xff:/a\xff:/ b"] {
+        assert_eq!(child(absolute), None, "{absolute:?} stays as it is");
+    }
+    for none in [&b""[..], b":", b".:rel"] {
+        assert_eq!(child(none), Some(b"/usr/bin:/bin".to_vec()), "{none:?}");
+    }
+    assert_eq!(child_path(None), Some("/usr/bin:/bin".into()));
+}
+
+/// The child runs in the project: a program only the project holds is not found by its bare name, whether the `PATH`
+/// is this process's or the link's own.
+#[test]
+fn no_program_the_project_holds_is_found_through_the_childs_path() {
+    if !agent::testkit::environment::in_child(&[("PATH", Some(OsStr::new(":bin:/usr/bin:/bin:")))]) {
+        return;
+    }
+    let scratch = std::env::temp_dir().join(format!("eitri-link-path-{}", std::process::id()));
+    let project = scratch.join("project");
+    let ran = scratch.join("ran");
+    std::fs::create_dir_all(project.join("bin")).unwrap();
+    for name in ["eitri-only-here", "bin/eitri-only-there"] {
+        let program = project.join(name);
+        std::fs::write(&program, format!("#!/bin/sh\necho {name} >> '{}'\n", ran.display())).unwrap();
+        std::fs::set_permissions(&program, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    }
+    for env in [Vec::new(), vec![("PATH".into(), "bin::/usr/bin:/bin".into())]] {
+        let link = JsonRpcLink::spawn(LinkSpec {
+            program: PathBuf::from("/bin/sh"),
+            args: vec![
+                "-c".into(),
+                "eitri-only-here; eitri-only-there; echo finished >&2".into(),
+            ],
+            cwd: project.clone(),
+            framing: Framing::Bare,
+            env,
+            env_remove: Vec::new(),
+            over_cap: refuse_all,
+        })
+        .expect("sh starts");
+        let end = soon();
+        while !link.stderr_tail().contains("finished") {
+            assert!(Instant::now() < end, "the shell never finished");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        link.shutdown(Duration::ZERO);
+    }
+    let ran = std::fs::read_to_string(&ran).unwrap_or_default();
+    let _ = std::fs::remove_dir_all(&scratch);
+    assert_eq!(ran, "", "programs of the project ran");
 }
 
 #[test]

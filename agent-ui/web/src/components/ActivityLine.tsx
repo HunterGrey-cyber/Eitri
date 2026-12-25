@@ -28,8 +28,11 @@ type Props = {
    *  set, this line names the card rather than the queue count -- a card already means the queue
    *  cannot flush, so the two are never both worth reading. */
   pendingTool?: string | null;
-  /** Which mode the panel is in: the question line offers `i` in BROWSE. Defaults to `"browse"`. */
+  /** Which mode the panel is in: the question and plan lines name the way to their dock, `i` in BROWSE and `Esc` first
+   *  from the message box. Defaults to `"browse"`. */
   mode?: PanelMode;
+  /** The keys are in the question's or plan's dock, so its line names no way there. */
+  dockHasKeys?: boolean;
   /** How card mode is entered from here, said beside a waiting card: `"on-card"` (BROWSE on the card's row, or the
    *  tool row it gates: Enter or Alt-n), `"elsewhere"` (Alt-n), or `"held"` while card mode holds a card, when the line
    *  only names the card: j scrolls it and Enter answers it there. Defaults to `"elsewhere"`. */
@@ -41,7 +44,7 @@ type Props = {
 /** One mono line above the composer while a turn runs: motion, elapsed time and interrupt. With no turn
  *  running it shows idle background work in the same slot. The interrupt words are the Stop button itself,
  *  keeping the mouse route available. */
-export function ActivityLine({ state, look = { kind: "claude", name: "Claude Code" }, turnClock = null, canInterrupt, onInterrupt, queued = 0, pendingTool = null, shellRunning = false, mode = "browse", cardEntry = "elsewhere", onOpenTasks }: Props) {
+export function ActivityLine({ state, look = { kind: "claude", name: "Claude Code" }, turnClock = null, canInterrupt, onInterrupt, queued = 0, pendingTool = null, shellRunning = false, mode = "browse", dockHasKeys = false, cardEntry = "elsewhere", onOpenTasks }: Props) {
   const agentName = look.kind === "claude" ? "Claude Code" : look.name;
   // A terminal status wins over `activeTurnId`, so a dead session cannot read as working.
   // The reducer clears it on `session_unavailable`/`session_closed`; keep this guard for other endings.
@@ -58,12 +61,13 @@ export function ActivityLine({ state, look = { kind: "claude", name: "Claude Cod
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [ticking]);
+  const wayToDock = (what: string) => (dockHasKeys ? "" : mode === "input" ? ` — Esc, then i to ${what}` : mode === "browse" ? ` — i to ${what}` : "");
   if (state.questions.some((q) => q.state.kind !== "settled")) return (
-    <div className="activity-line activity-question">⚑ {look.kind === "claude" ? "Claude" : revealedText(agentName)} has a question{mode === "browse" ? " — i to answer" : ""}</div>
+    <div className="activity-line activity-question">⚑ {look.kind === "claude" ? "Claude" : revealedText(agentName)} has a question{wayToDock("answer")}</div>
   );
   // Only a person's choice on the dock settles a plan: the line names where that is, never a card key.
   if ((state.plans ?? []).some((p) => p.state.kind !== "settled")) return (
-    <div className="activity-line activity-question">⚑ plan needs review{mode === "browse" ? " — i to review" : ""}</div>
+    <div className="activity-line activity-question">⚑ plan needs review{wayToDock("review")}</div>
   );
   if (!working && shellRunning) return (
     <div className="activity-line" data-nav-stop="status">

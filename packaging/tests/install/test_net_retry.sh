@@ -291,7 +291,8 @@ t_net_https_recovers() {
 
 TESTS="$TESTS t_net_416_on_resume_starts_over"
 t_net_416_on_resume_starts_over() {
-	# curl exits 0 on a 416 to a resumption and keeps the partial file; the installer starts over.
+	# A 416 to a resumption: curl exits 0 and keeps the partial file, or from some version exits 33 and says so in its own
+	# words; the installer starts over with either.
 	serve 1.0.0
 	tb=eitri-1.0.0-x86_64-linux.tar.gz
 	flaky_start '{"/'"$tb"'": ["drop:0.5", "416"]}'
@@ -299,7 +300,11 @@ t_net_416_on_resume_starts_over() {
 	flaky_stop
 	expect_rc 0
 	expect_eq "$(installed_version)" 1.0.0 "installed after a 416 to the resumption"
-	expect_out 'the server cannot resume it (the server answered 416 to the resumption); downloading it again from the start'
+	if grep -F 'the server cannot resume it (curl: (33) Cannot resume' "$OUT" >/dev/null; then
+		expect_out '); downloading it again from the start'
+	else
+		expect_out 'the server cannot resume it (the server answered 416 to the resumption); downloading it again from the start'
+	fi
 	expect_eq "$(flaky_count "/$tb")" 3 "tarball requests (dropped, 416, whole)"
 	expect_eq "$(grep -F "/$tb" "$T/flaky.log" | sed -n 3p | sed 's/.* range=\([^ ]*\) .*/\1/')" - "the last request's range"
 }

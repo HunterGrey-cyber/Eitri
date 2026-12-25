@@ -571,6 +571,10 @@ fn the_phase_three_envelopes_have_their_exact_shapes() {
         json!({ "kind": "queue_taken", "tab": 4, "texts": ["a", "b"] })
     );
     assert_eq!(
+        value(serialize_shell_put_back_for_js(tab, "!ls")),
+        json!({ "kind": "queue_taken", "tab": 4, "texts": ["!ls"], "intoEmpty": true })
+    );
+    assert_eq!(
         value(serialize_history_for_js(&["old".into(), "new".into()])),
         json!({ "kind": "history", "entries": ["old", "new"] })
     );

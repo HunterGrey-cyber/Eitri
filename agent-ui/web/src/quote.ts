@@ -24,9 +24,11 @@ export function formatQuote(text: string): string | null {
  *  takes `quote` as is (it already ends in `\n\n`, `formatQuote`'s own promise); a draft already
  *  ending in `\n\n` gets nothing between; one ending in a single `\n` gets one more; otherwise two.
  *  So repeated quotes stack in order, each its own blockquote, with exactly one blank line ahead of
- *  it and the two `formatQuote`'s own trailing `\n\n` leaves behind it. */
+ *  it and the two `formatQuote`'s own trailing `\n\n` leaves behind it. Only a `!` line takes the quote ahead of it:
+ *  after it, the quote and what is typed next would run as part of the command. */
 export function appendQuote(draft: string, quote: string): string {
   if (draft.length === 0) return quote;
+  if (draft.startsWith("!")) return quote + draft;
   if (draft.endsWith("\n\n")) return draft + quote;
   if (draft.endsWith("\n")) return `${draft}\n${quote}`;
   return `${draft}\n\n${quote}`;

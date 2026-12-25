@@ -1096,6 +1096,12 @@ fn the_readiness_wait_takes_a_stale_socket_file_for_a_daemon_not_listening_yet()
     // A socket file nobody listens on refuses connections instead of being absent.
     drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
     assert!(socket.exists());
+    // A child another test forked in that moment holds the listener until it execs, and connections succeed so long.
+    let refused = deadline_after(Duration::from_secs(60)).unwrap();
+    while std::os::unix::net::UnixStream::connect(&socket).is_ok() {
+        assert!(Instant::now() < refused, "the dropped listener still takes connections");
+        thread::sleep(Duration::from_millis(5));
+    }
     use std::sync::atomic::{AtomicBool, Ordering};
     let done = AtomicBool::new(false);
     // Set before the stale file is replaced, so a connection can succeed only once it is set: a wait that returned

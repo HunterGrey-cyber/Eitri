@@ -84,7 +84,9 @@ type Props = {
     reason: string | undefined,
     remember: boolean | undefined,
     proof: PointerAnswerProof,
-  ) => void;
+  ) => void | false;
+  /** The list or a row in it has another size: what is drawn in it stands elsewhere. Never another function. */
+  onResize?: () => void;
   /** The cards already answered from this panel, by `permissionId` --
    *  `App.tsx` owns the set, since card mode's keys answer a card by its id rather than through its buttons.
    *  Absent: none. */
@@ -299,6 +301,7 @@ export function MessageList({
   ruleOffers,
   yankedKey = null,
   onAnswerPermission,
+  onResize,
   answeredPermissions,
   cardMode = null,
   onOpenPath,
@@ -364,6 +367,7 @@ export function MessageList({
       placeBandRef.current(false);
       onScrollRef.current();
       if (followingRef.current) follow(list);
+      onResize?.();
     });
     observer.observe(list);
     resizeObserverRef.current = observer;

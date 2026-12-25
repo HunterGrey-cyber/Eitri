@@ -986,6 +986,13 @@ pre {
   min-width: 0;
   color: var(--nv-fg);
 }
+/* A long draft leaves the room to what waits above it, a permission card included. */
+:is(.question-dock, .plan-dock) ~ .composer .composer-draft {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
 /* One keycap for the box's `i` and the start screen's row keys, so the two cannot drift apart. */
 .composer-key, .dash-key {
   color: var(--nv-muted);
@@ -1866,6 +1873,12 @@ pre {
   border: 1px solid var(--rule-frame);
   border-radius: 8px;
 }
+/* An answer to a key (why `x` did nothing) stays in sight in a review longer than the page. */
+.review-status {
+  position: sticky;
+  bottom: 0;
+  background: var(--nv-bg);
+}
 .review-question {
   margin-bottom: 10px;
 }
@@ -2596,6 +2609,8 @@ button.band-background {
   gap: 8px;
 }
 .plan-dock[data-active="true"] { border-color: var(--nv-focus-ring); }
+/* The message box in sight below keeps its room. */
+:is(.question-dock, .plan-dock):has(~ .composer:not([hidden])) { max-height: 40vh; }
 .plan-head { font-weight: 600; }
 .plan-body {
   min-height: 3em;
@@ -2625,6 +2640,9 @@ button.band-background {
 }
 .plan-send { align-self: flex-start; }
 .plan-hint { color: var(--nv-muted); white-space: normal; }
+/* The dock's keys, or the way to it, in the same place. */
+.dock-hint { display: grid; }
+.dock-hint > * { grid-area: 1 / 1; min-width: 0; }
 .plan-footer { color: var(--nv-fg); }
 
 /* The device list sits in the panel's column above the band: its height is bounded, so a device's records scroll

@@ -141,6 +141,9 @@ type Props = {
    *  Shift+Tab): while the `Ctrl+x` chord waits it ends the chord as any other key does, with the chord's flash,
    *  and returns true, so the caller does nothing else with the key; false when no chord waits. */
   chordEnd?: { current: (() => boolean) | null };
+  /** Filled by the box with the way words typed at a question or plan box come into it: it takes the keys and the
+   *  words at its caret and returns true, or does nothing while it can take none. */
+  wordsRef?: { current: ((words: string) => boolean) | null };
   onSendNow?: (text: string) => void;
   /** The shared prompt history, newest last. */
   history?: string[];
@@ -150,8 +153,10 @@ type Props = {
   queueCount?: number;
   onTakeBackQueue?: () => void;
   /** Reply to `take_back_queue`: the queue's texts, merged ahead of whatever is in the box
-   *  (the queued messages were written first). An object with a `seq` for the same reason `RestoredDraft` has one. */
-  queueTaken?: { texts: string[]; seq: number } | null;
+   *  (the queued messages were written first). An object with a `seq` for the same reason `RestoredDraft` has one.
+   *  `intoEmpty` (a stopped `!` line) is taken only into an empty box: joined to words typed since, Enter would run
+   *  them as part of the line, so with words there the line stays in the prompt history and the box says so. */
+  queueTaken?: { texts: string[]; seq: number; intoEmpty?: boolean } | null;
   /** `Ctrl+c` on an idle, non-empty draft: push it to history and clear the box, as Claude Code does. */
   onHistoryPush?: (text: string) => void;
   /** `Ctrl+c` while a turn runs: interrupt it, as Claude Code does. */
@@ -198,6 +203,9 @@ function twoLines(text: string): string {
   return lines.length > 2 ? `${lines.slice(0, 2).join("\n")}…` : text;
 }
 
+/** What the box says when a stopped `!` line comes back while it holds words: the line is not joined to them. */
+export const STOPPED_LINE_IN_HISTORY = "the stopped command is in the prompt history, not in the box";
+
 export function Composer({
   disabled,
   sessionEnded,
@@ -215,6 +223,7 @@ export function Composer({
   onQueue = () => {},
   onChord,
   chordEnd,
+  wordsRef,
   onSendNow = () => {},
   history = [],
   queueCount = 0,
@@ -372,6 +381,24 @@ export function Composer({
     el.setSelectionRange(at, at);
   }
 
+  /** Words typed at a question or plan box, into this one where its caret is, as if they had been typed here. At once:
+   *  the next key of the sentence comes to whatever has the focus. */
+  function takeWords(words: string): boolean {
+    const el = textareaRef.current;
+    if (el === null || disabled || editingInNvim) return false;
+    setSearching(false);
+    // The field's own selection: `caretRef` is behind when the box took the keys before a key was let go.
+    const { selectionStart, selectionEnd } = el;
+    el.focus();
+    el.setSelectionRange(selectionStart, selectionEnd);
+    if (words === "") return true;
+    el.setRangeText(words, selectionStart, selectionEnd, "end");
+    caretRef.current = el.selectionStart;
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    return true;
+  }
+  if (wordsRef !== undefined) wordsRef.current = takeWords;
+
   useEffect(() => {
     if (mode === "input") {
       // `A` forces the caret to the end; `i`/`o` leave `caretRef` alone ("kept").
@@ -413,9 +440,18 @@ export function Composer({
     setWalk({ index: null, stash: "" });
   }, [restoredDraft]);
 
+  /* The `queue_taken` this box has already met: the page model keeps the last one until a tab switch, and a box
+     mounted again on the same tab (after `r`) must not take it a second time, over the draft it was given. */
+  const takenSeq = useRef(queueTaken?.seq ?? 0);
   useEffect(() => {
-    if (queueTaken === null) return;
-    setBox(mergeTaken(queueTaken.texts, textareaRef.current?.value ?? text), null, true);
+    if (queueTaken === null || queueTaken.seq === takenSeq.current) return;
+    takenSeq.current = queueTaken.seq;
+    const current = textareaRef.current?.value ?? text;
+    if (queueTaken.intoEmpty === true && current.trim() !== "") {
+      showSlashFlash(STOPPED_LINE_IN_HISTORY);
+      return;
+    }
+    setBox(mergeTaken(queueTaken.texts, current), null, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queueTaken?.seq]);
 
@@ -850,6 +886,17 @@ export function Composer({
       {...(hintTarget ? { [HINT_COMPOSER_ATTR]: "" } : {})}
       onDragOver={onDragOver}
       onDrop={onDrop}
+      // The room the frame and the row of images leave is the text's: a press there, taken for one beside the box, would
+      // put the keys into BROWSE, where a sentence is lost.
+      onMouseDown={(event) => {
+        const field = event.currentTarget.querySelector<HTMLElement>(".history-search input, textarea, .composer-browse-hint[tabindex]");
+        const room = (event.target as Element).matches(".composer, .attachment-chips");
+        if (!room || event.button !== 0 || field === null) return;
+        event.preventDefault();
+        field.focus({ preventScroll: true });
+        // As a press on the text does: what was selected would be replaced by the next character.
+        if (field instanceof HTMLTextAreaElement) field.setSelectionRange(field.selectionEnd, field.selectionEnd);
+      }}
     >
       {closing && (
         <p className="composer-closing" role="status">
@@ -937,8 +984,10 @@ export function Composer({
               // The keys are going elsewhere: the chord's second key could not reach this box.
               endChord();
               // The keys moving onto the draft's images (← at the start) stay in INPUT: the chips are the box's own.
+              // So do those a click takes to a waiting question or plan: BROWSE would take the focus from it at once.
               if (
-                !(e.relatedTarget instanceof HTMLElement && e.relatedTarget.closest(".history-search, .attachment-chips"))
+                !(e.relatedTarget instanceof HTMLElement &&
+                  e.relatedTarget.closest(".history-search, .attachment-chips, .question-dock, .plan-dock"))
               ) {
                 onModeChange("browse");
               }

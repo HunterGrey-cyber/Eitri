@@ -382,6 +382,13 @@ describe("ReviewOverlay: the line under the box", () => {
     expect(draw(loaded()).container.querySelector(".review-status")).toBeNull();
   });
 
+  it("offers no revert and no turn step in the whole-session view, and names the key back to one turn", () => {
+    const session = receiveReview(openReview(1, "req-1"), envelope({ scope: "session" }));
+    expect(draw(session).container.querySelector(".review-keys")!.textContent).toBe(
+      "j/k move · Enter open · S turn by turn · u undo · i comment · s send · o editor · q close",
+    );
+  });
+
   it("asks the whole-file question on its own line", () => {
     const state = press(loaded(), { kind: "revert" });
     expect(draw(state).container.querySelector(".review-question")!.textContent).toBe("revert the whole file a.rs to before turn 7? y/n");

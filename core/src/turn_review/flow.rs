@@ -85,6 +85,10 @@ const MAX_ANCHORS: usize = 4;
 const TAB_CLOSED: &str = "the tab closed; nothing was written";
 const SESSION_CHANGED: &str = "the tab's session changed; nothing was written";
 const EDITOR_CHANGED: &str = "the editor changed while it was asked; nothing was written";
+/// The answer to `x` in the whole-session view. That view compares the first turn's base with the newest turn's
+/// end, so it covers what the person changed between turns too, and nothing there tells that from a turn's change.
+/// The page says the same sentence (`SESSION_REVERT_NOTE`, `agent-ui/web/src/review.ts`).
+const SESSION_REVERT_REFUSED: &str = "the whole session can include your own edits, so x takes nothing back here; press S, then take changes back turn by turn";
 const WRITE_BUSY: &str = "a revert is still being written";
 /// The most file preparations (for an open, or for a redraw) running at once.
 const MAX_EDITOR_JOBS: usize = 4;
@@ -733,6 +737,9 @@ impl ReviewFlow {
         path: String,
         target: RevertTarget,
     ) -> Result<(), String> {
+        if scope == Scope::Session {
+            return Err(SESSION_REVERT_REFUSED.to_string());
+        }
         let root = tabs.review_session(tab)?.0.project_root().to_path_buf();
         self.ensure_free()?;
         check_relative(&path)?;

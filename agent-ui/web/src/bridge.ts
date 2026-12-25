@@ -537,7 +537,7 @@ type InboundHandler = (
     | { kind: "draft"; tab: TabId; text: string; refused?: string; late?: boolean }
     /** Reply to `take_back_queue`: the queue's texts, for the panel to merge into
      *  the box itself. */
-    | { kind: "queue_taken"; tab: TabId; texts: string[]; attachments?: string[][] }
+    | { kind: "queue_taken"; tab: TabId; texts: string[]; attachments?: string[][]; intoEmpty?: boolean }
     /** The shared prompt history, newest last. */
     | { kind: "history"; entries: string[] }
     /** Per pending card, the "always allow" rule it would install, keyed by
@@ -812,7 +812,7 @@ export function installDispatch(handler: InboundHandler): void {
     try {
       parsed = JSON.parse(json);
     } catch (e) {
-      console.warn("agent-ui: __eitriDispatch received invalid JSON from Rust", json, e);
+      console.warn("agent-ui: invalid JSON", json, e);
       return;
     }
     if (parsed && typeof parsed === "object" && "kind" in parsed) {
@@ -843,7 +843,7 @@ export function installDispatch(handler: InboundHandler): void {
         obj.kind === "remote_revoke_ask"
       ) {
         if (!isWellFormedRemote(parsed as Record<string, unknown>)) {
-          console.warn("agent-ui: __eitriDispatch received a malformed remote-control envelope", parsed);
+          console.warn("agent-ui: malformed envelope", parsed);
           return;
         }
         remoteDesk?.(parsed as RemoteDeskEnvelope);
@@ -866,7 +866,7 @@ export function installDispatch(handler: InboundHandler): void {
       // A draft image's envelope draws a thumbnail: one whose fields are not what the host sends is dropped.
       if ((obj.kind === "attachment_state" && !isWellFormedDraftImage(parsed)) ||
           (obj.kind === "draft_attachments" && !isWellFormedDraftImages(parsed))) {
-        console.warn("agent-ui: __eitriDispatch received a malformed image envelope", parsed);
+        console.warn("agent-ui: malformed envelope", parsed);
         return;
       }
       // A `confirm_bypass` with no numeric `nonce` can never be answered correctly (there
@@ -874,34 +874,34 @@ export function installDispatch(handler: InboundHandler): void {
       // envelope is -- warned about and dropped -- rather than reaching `App.tsx` as a confirm this
       // side would have to guess a nonce for.
       if (obj.kind === "confirm_bypass" && typeof (obj as { nonce?: unknown }).nonce !== "number") {
-        console.warn("agent-ui: __eitriDispatch received a malformed confirm_bypass envelope (no nonce)", parsed);
+        console.warn("agent-ui: malformed envelope", parsed);
         return;
       }
       // The same rule for the restore question: an answer can only echo a real nonce.
       if (obj.kind === "confirm_restore" && typeof (obj as { nonce?: unknown }).nonce !== "number") {
-        console.warn("agent-ui: __eitriDispatch received a malformed confirm_restore envelope (no nonce)", parsed);
+        console.warn("agent-ui: malformed envelope", parsed);
         return;
       }
       // A remote question is answered by echoing its nonce and a choice it offered: one with neither is dropped.
       if (obj.kind === "remote_prompt" && !isWellFormedRemotePrompt(parsed)) {
-        console.warn("agent-ui: __eitriDispatch received a malformed remote_prompt envelope", parsed);
+        console.warn("agent-ui: malformed envelope", parsed);
         return;
       }
       if (obj.kind === "remote_prompt_clear" && (typeof (obj as { tab?: unknown }).tab !== "number"
         || typeof (obj as { nonce?: unknown }).nonce !== "number")) {
-        console.warn("agent-ui: __eitriDispatch received a malformed remote_prompt_clear envelope", parsed);
+        console.warn("agent-ui: malformed envelope", parsed);
         return;
       }
       // The trust question can only be answered by echoing what it showed, so one that cannot be echoed is
       // dropped here rather than drawn: a numeric nonce, both 64-hex digests, a known `remember` and the list
       // it draws.
       if (obj.kind === "trust_prompt" && !isWellFormedTrustPrompt(parsed)) {
-        console.warn("agent-ui: __eitriDispatch received a malformed trust_prompt envelope", parsed);
+        console.warn("agent-ui: malformed envelope", parsed);
         return;
       }
       // A card that cannot be drawn whole cannot be answered knowingly, so the list is dropped rather than drawn.
       if (obj.kind === "editor_cards" && !isWellFormedEditorCards((obj as { cards?: unknown }).cards)) {
-        console.warn("agent-ui: __eitriDispatch received a malformed editor_cards envelope", parsed);
+        console.warn("agent-ui: malformed envelope", parsed);
         return;
       }
       if (obj.kind === "editor_symbol_result") {
@@ -915,7 +915,7 @@ export function installDispatch(handler: InboundHandler): void {
               !["no_client", "no_symbol", "indexing", "timeout", "refused"].includes(value.error.kind) ||
               (value.error.server !== undefined && typeof value.error.server !== "string") ||
               (value.error.message !== undefined && typeof value.error.message !== "string")))) {
-          console.warn("agent-ui: malformed editor_symbol_result envelope", parsed);
+          console.warn("agent-ui: malformed envelope", parsed);
           return;
         }
       }
@@ -923,14 +923,14 @@ export function installDispatch(handler: InboundHandler): void {
         const value = parsed as Record<string, unknown>;
         if (typeof value.requestId !== "string" || !Number.isSafeInteger(value.tab) || !Number.isSafeInteger(value.calls) ||
             (value.calls as number) < 0) {
-          console.warn("agent-ui: malformed plan_waiting envelope", parsed);
+          console.warn("agent-ui: malformed envelope", parsed);
           return;
         }
       }
       if (obj.kind === "open_path_note") {
         const value = parsed as Record<string, unknown>;
         if (typeof value.requestId !== "string" || typeof value.note !== "string") {
-          console.warn("agent-ui: malformed open_path_note envelope", parsed);
+          console.warn("agent-ui: malformed envelope", parsed);
           return;
         }
       }
@@ -940,7 +940,7 @@ export function installDispatch(handler: InboundHandler): void {
             (value.stopped !== undefined && value.stopped !== null && typeof value.stopped !== "string") ||
             !value.paths.every((item) => item !== null && typeof item === "object" && typeof item.path === "string" &&
               (item.line === null || (Number.isSafeInteger(item.line) && item.line >= 0)))) {
-          console.warn("agent-ui: malformed path_choices envelope", parsed);
+          console.warn("agent-ui: malformed envelope", parsed);
           return;
         }
       }
@@ -951,7 +951,7 @@ export function installDispatch(handler: InboundHandler): void {
           (value.seq as number) < 0 || !Array.isArray(value.items) ||
           !value.items.every((item) => typeof item === "string")
         ) {
-          console.warn("agent-ui: malformed path_completions envelope", parsed);
+          console.warn("agent-ui: malformed envelope", parsed);
           return;
         }
       }
@@ -1034,6 +1034,6 @@ export function installDispatch(handler: InboundHandler): void {
         return;
       }
     }
-    console.warn("agent-ui: __eitriDispatch received an unrecognized envelope shape", parsed);
+    console.warn("agent-ui: unknown envelope", parsed);
   });
 }

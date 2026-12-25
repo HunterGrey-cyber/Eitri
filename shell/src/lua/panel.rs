@@ -119,6 +119,7 @@ impl PanelRegistry {
         for (module, id, url) in waiting {
             let guard = self.views.guard(&module).expect("registered panel guard");
             let webview = webkit6::WebView::new();
+            crate::page_primary::guard(&webview);
             webview.load_uri(&url);
             webview.set_hexpand(true);
             webview.set_vexpand(true);
@@ -161,6 +162,7 @@ pub(crate) fn install(
             )
         } else if crate::webkit_sandbox::decision().allows_webviews() {
             let webview = webkit6::WebView::new();
+            crate::page_primary::guard(&webview);
             webview.load_uri(&resolved_url);
             webview.set_hexpand(true);
             webview.set_vexpand(true);

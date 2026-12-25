@@ -180,6 +180,14 @@ This removes what the installer put in place under your home: the program, the l
 icons, the GNOME Shell extension, the sidecars (updates you took included), the private nvim and the download cache. It never touches
 an `nvim` of your own. Disable the GNOME Shell extension first if you turned it on.
 
+A file you put in one of Eitri's folders under `~/.local/share` stays, and that folder with it. The exceptions are a private
+nvim version's folder, which goes whole, as do the program's folder and the download cache. If `~/.local/share` is a link to
+another place, Eitri's files are removed there too, and what other programs share there is left as it is.
+
+A desktop entry or an icon goes only if it is exactly as the installer wrote it. One you changed, or put there yourself to
+override a package's, stays, and the uninstall names it. An install or upgrade moves such a file to `<name>.bak-<date>` beside
+it and puts its own in place.
+
 The one thing it leaves is the AppArmor profile of a per-user install on Ubuntu (`/etc/apparmor.d/eitri-user-<uid>`,
 see [Ubuntu 23.10 and later](#ubuntu-2310-and-later)): that file belongs to root and the uninstall never runs `sudo`.
 It prints the two `sudo` commands that unload and delete it; run them if you want the profile gone.

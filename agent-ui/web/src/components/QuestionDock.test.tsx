@@ -167,6 +167,7 @@ describe("question dock", () => {
     const { press, getByLabelText } = setup(); press("3");
     const field = getByLabelText("Type something") as HTMLTextAreaElement;
     fireEvent.change(field, { target: { value: "mine" } });
+    fireEvent.keyDown(field, { key: "Escape" });
     press("1");
     act(() => field.focus());
     fireEvent.keyDown(field, { key: "Enter" });

@@ -1735,6 +1735,93 @@ fn a_frozen_tab_gives_back_nothing_from_its_queue() {
     shut_down(&mut set);
 }
 
+/// A `!` line still waiting in the queue is marked to run only in this window: moved, the other window would send
+/// its words to the agent. The tab stays until the line has run or been taken back.
+#[test]
+fn a_queued_bang_line_keeps_its_tab_here() {
+    let (dir, mut set, tab, provider) = opened_tab("move-queued-shell-line");
+    provider.queue(started("t1"));
+    pump_until(&mut set, &dir, "the turn", |s| s.get(tab).unwrap().turn_running());
+    set.queue_shell_line(tab, "!git status", 1).unwrap();
+    assert_eq!(set.move_blocker(tab), Some(MoveRefusedWhy::ShellLineWaits));
+    assert!(!set.take_back_queue(tab).is_empty(), "the line is taken back");
+    assert_eq!(set.move_blocker(tab), None);
+    shut_down(&mut set);
+}
+
+/// A new tab's first `!` line waits behind the trust question outside the queue, and its mark is this window's too.
+#[test]
+fn a_first_bang_line_behind_the_trust_question_keeps_its_tab_here() {
+    let mut set = set();
+    let tab = set.active();
+    let first_turn = FirstTurn {
+        shell_line: true,
+        ..typed("!git status")
+    };
+    let request_id = "r1".into();
+    set.defer_start(tab, DeferredStart::FirstSend { request_id, first_turn })
+        .unwrap();
+    assert_eq!(set.move_blocker(tab), Some(MoveRefusedWhy::ShellLineWaits));
+}
+
+/// A `!` line waiting in an idle tab's queue is this window's too: a terminal takes no tab that holds one, or the
+/// line would run later against whatever session the tab gets next.
+#[test]
+fn a_queued_bang_line_keeps_its_tab_from_a_terminal() {
+    let (_dir, mut set, tab, _provider) = opened_tab("handoff-queued-shell-line");
+    set.queue_shell_line(tab, "!git status", 1).unwrap();
+    assert!(!set.get(tab).unwrap().turn_running());
+    assert!(set.take_for_handoff(tab).is_none(), "no terminal takes it");
+    shut_down(&mut set);
+}
+
+/// A `!` line runs in this window and dies with the tab that leaves it: while one runs, the tab moves to no other
+/// window (`tab.break` and the hand-over ask the same) and to no terminal. Once it ended, it moves.
+#[test]
+fn a_running_bang_line_keeps_its_tab_here() {
+    let (dir, mut set, tab, _provider) = opened_tab("move-shell-line");
+    set.queue_shell_line(tab, "!sleep 30", 1).unwrap();
+    assert!(set.flush_queue(tab).expect("an idle tab starts it").outcome.is_ok());
+    assert!(set.shell_line_runs(tab));
+    assert_eq!(set.move_blocker(tab), Some(MoveRefusedWhy::ShellLineRuns));
+    assert!(set.take_for_handoff(tab).is_none(), "no terminal takes it");
+    assert!(set.get(tab).unwrap().live().is_some(), "the session stays");
+    assert!(set.interrupt_shell_line(tab));
+    until("the line's end", || {
+        set.pump(&dir, true);
+        !set.poll_shell_lines().is_empty()
+    });
+    assert_eq!(set.move_blocker(tab), None);
+    shut_down(&mut set);
+}
+
+/// `r` on a session that ended while its `!` line runs waits for the line: a fresh session would be given its report.
+#[test]
+fn a_running_bang_line_holds_back_r_on_its_ended_session() {
+    let (dir, mut set, tab, provider) = opened_tab("reset-shell-line");
+    set.queue_shell_line(tab, "!sleep 30", 1).unwrap();
+    assert!(set.flush_queue(tab).expect("an idle tab starts it").outcome.is_ok());
+    provider.queue(AgentDomainEvent::SessionClosed {
+        reason: "closed".into(),
+    });
+    pump_until(&mut set, &dir, "the session's end", |s| {
+        s.get(tab).unwrap().wire_state() == TabStateWire::Ended
+    });
+    assert_eq!(
+        set.reset(tab).err().as_deref(),
+        Some(SHELL_LINE_HOLDS_THE_TAB),
+        "no fresh session takes its report"
+    );
+    assert!(set.get(tab).unwrap().live().is_some(), "the tab is as it was");
+    assert!(set.interrupt_shell_line(tab));
+    until("the line's end", || {
+        set.pump(&dir, true);
+        !set.poll_shell_lines().is_empty()
+    });
+    drop(set.reset(tab).expect("the line has ended"));
+    shut_down(&mut set);
+}
+
 #[test]
 fn a_second_message_while_one_is_held_is_refused_and_the_first_still_goes() {
     let scratch = scratch("move-two-prompts");

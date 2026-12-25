@@ -149,7 +149,7 @@ t_uninstall_removes_the_panel_entry_and_the_plugin() {
 	inst -- --uninstall --dry-run
 	expect_rc 0
 	expect_out "would run: 'rm' '-rf' '--' '$(data_of)/applications/cn.huntergrey.eitri.Panel.desktop'"
-	expect_out "would run: 'rm' '-rf' '--' '$(data_of)/eitri/eitri.nvim'"
+	expect_out "would remove Eitri's own files from $(data_of)/eitri/eitri.nvim, "
 	expect_file "$(data_of)/eitri/eitri.nvim/plugin/eitri.lua"
 	inst -- --uninstall
 	expect_rc 0

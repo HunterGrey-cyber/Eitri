@@ -9,9 +9,14 @@ import {
   CARD_CHANGED_FLASH,
   CTRL_G_IN_CARD_FLASH,
   CTRL_Y_GONE_FLASH,
+  refusedClickFlash,
   ENTER_ALONE_FLASH,
   ESC_DOES_NOT_INTERRUPT_FLASH,
+  QUESTION_HAS_KEYS_FLASH,
+  QUESTION_JUST_CAME_FLASH,
   QUESTION_WAITS_FLASH,
+  QUESTION_WAITS_IN_INPUT_FLASH,
+  WORDS_DROPPED_FLASH,
   REASON_ENTER_OUTSIDE_FLASH,
   REPLAYED_KEY_FLASH,
   SHIFT_TAB_IN_CARD_FLASH,
@@ -127,7 +132,7 @@ describe("card mode's band", () => {
    40-column check below reads the whole table. */
 const CARD_MODE_FLASHES = [
   REPLAYED_KEY_FLASH, SHIFT_TAB_IN_CARD_FLASH, CTRL_G_IN_CARD_FLASH, ANSWER_CANCELLED_FLASH, ANSWER_INTERRUPTED_FLASH,
-  CARD_CHANGED_FLASH, QUESTION_WAITS_FLASH, ENTER_ALONE_FLASH, REASON_ENTER_OUTSIDE_FLASH, BROKER_NO_REASON_FLASH,
+  CARD_CHANGED_FLASH, ...(["unaimed", "covered", "early", "again", "gone", "held"] as const).map(refusedClickFlash), QUESTION_HAS_KEYS_FLASH, QUESTION_JUST_CAME_FLASH, QUESTION_WAITS_FLASH, QUESTION_WAITS_IN_INPUT_FLASH, WORDS_DROPPED_FLASH, ENTER_ALONE_FLASH, REASON_ENTER_OUTSIDE_FLASH, BROKER_NO_REASON_FLASH,
   CTRL_Y_GONE_FLASH, agentNoReasonFlash("Codex", 2), agentNoReasonFlash("goose", 2), agentNoReasonFlash("Codex", 3), cardJumpGoneFlash("]p"), cardJumpGoneFlash("[p"),
   ...["1", "3", "9"].map(shiftedDigitFlash), ...["1", "Enter"].map(heldAnswerFlash), ...["1", "Enter"].map(cardArmingFlash),
   noSuchAnswerFlash("4", 3), noSuchAnswerFlash("3", 2), noButtonPickedFlash(2), noButtonPickedFlash(3),

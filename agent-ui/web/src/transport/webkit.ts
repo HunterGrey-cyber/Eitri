@@ -15,7 +15,7 @@ export function webkitTransport(w: Window): Transport {
     post(json) {
       const handler = w.webkit?.messageHandlers?.eitriAgent;
       if (!handler) {
-        console.warn("agent-ui: no WebKitGTK message handler present, message dropped", json);
+        console.warn("agent-ui: no handler, message dropped", json);
         return;
       }
       handler.postMessage(json);

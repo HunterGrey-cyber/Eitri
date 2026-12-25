@@ -47,14 +47,14 @@ type Props = {
    *  refuses a second answer either way; this is what draws the card inert once it did. */
   alreadyAnswered?: boolean;
   /** A button's answer, with the proof that a real pointer click made it (`pointerAnswerProof`). A click that Enter
-   *  or Space synthesised on a focused button proves nothing and never gets here. */
+   *  or Space synthesised on a focused button proves nothing and never gets here. `false`: the page did not take it. */
   onAnswer: (
     permissionId: string,
     decision: PermissionDecision,
     reason: string | undefined,
     remember: boolean | undefined,
     proof: PointerAnswerProof,
-  ) => void;
+  ) => void | false;
   /** `false` on a page that may not answer (the phone's transcript): the card shows what it asks, and in place of
    *  the reason box and the buttons one line saying where it is answered. Defaults to `true`. */
   controls?: boolean;
@@ -102,14 +102,14 @@ export function PermissionCard({
   // synthesised on a focused button, and answers nothing. Keys answer through card mode, by the card's id.
   function handleAnswer(decision: PermissionDecision, remember: boolean, proof: PointerAnswerProof) {
     if (inert) return;
-    setClicked(true);
-    onAnswer(
+    const taken = onAnswer(
       request.permissionId,
       decision,
       decision === "deny" ? reason || undefined : undefined,
       remember ? true : undefined,
       proof,
     );
+    if (taken !== false) setClicked(true);
   }
 
   // In card mode a button shows the digit that answers with it, its place among the card's buttons in Claude Code's
@@ -127,6 +127,7 @@ export function PermissionCard({
 
   return (
     <div
+      data-prompt={`${request.seq}:${request.permissionId}`}
       className={cardMode === null ? "permission-card" : "permission-card permission-card-mode"}
       data-reason-open={cardMode?.reasonOpen ? "" : undefined}
     >
@@ -178,6 +179,7 @@ export function PermissionCard({
         <button
           data-nav-order={1}
           data-nav-action="allow"
+          data-answer="allow"
           data-card-control=""
           tabIndex={-1}
           className={highlighted(0)}
@@ -193,6 +195,7 @@ export function PermissionCard({
           <button
             data-nav-order={2}
             data-nav-action="always"
+            data-answer={`always ${ruleOffer}`}
             data-card-control=""
             tabIndex={-1}
             className={highlighted(1)}
@@ -208,6 +211,7 @@ export function PermissionCard({
         <button
           data-nav-order={denyPlace + 1}
           data-nav-action="deny"
+          data-answer="deny"
           data-card-control=""
           tabIndex={-1}
           className={highlighted(denyPlace)}

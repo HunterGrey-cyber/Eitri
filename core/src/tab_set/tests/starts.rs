@@ -604,6 +604,42 @@ fn a_message_queued_in_a_refused_restored_tab_that_closes_goes_to_the_composer_o
     shut_down_all(&mut set);
 }
 
+/// A `!` line handed back with words typed as a prompt comes after them, wherever the two are joined: ahead of them,
+/// Enter would run the words as part of the line.
+#[test]
+fn a_bang_line_handed_back_never_leads_words_typed_as_a_prompt() {
+    let mut set = set();
+    let tab = set.active();
+    let _tx = starting(&mut set, tab, None, None);
+    queue_typed(&mut set, tab, "!sleep 60");
+    queue_typed(&mut set, tab, "fix it");
+    set.set_draft(tab, "make clean");
+    set.get_mut(tab).unwrap().backend = TabBackend::NotStarted;
+    assert!(set.queue_back_to_draft(tab));
+    assert_eq!(set.get(tab).unwrap().draft(), "fix it\n\nmake clean\n\n!sleep 60");
+
+    // `r` on an ended or failed tab.
+    let ended = set.open(AgentId::Claude);
+    let _tx = starting(&mut set, ended, None, None);
+    queue_typed(&mut set, ended, "!sleep 60");
+    set.set_draft(ended, "make clean");
+    set.get_mut(ended).unwrap().backend = TabBackend::Failed { reason: "test".into() };
+    set.reset(ended).unwrap();
+    assert_eq!(set.get(ended).unwrap().draft(), "make clean\n\n!sleep 60");
+
+    // A refused restore's queue given to the tab on screen, whose box holds a line not sent yet.
+    set.select(tab);
+    set.set_draft(tab, "!ls");
+    let other = set.open(AgentId::Claude);
+    set.select(tab);
+    let tx = starting(&mut set, other, None, None);
+    queue_typed(&mut set, other, "for the refused one");
+    tx.send(refused()).unwrap();
+    set.collect_starts();
+    set.discard_failed_restore(other, None);
+    assert_eq!(set.get(tab).unwrap().draft(), "for the refused one\n\n!ls");
+}
+
 /// A start that will not happen hands its queue back as the draft; a fresh session started after is given none of it.
 #[test]
 fn a_queue_handed_back_as_the_draft_is_never_sent_to_a_fresh_session() {

@@ -23,10 +23,18 @@ export function isCtrlBracket(e: KeyboardEvent): boolean {
  *  What it does not cover: window-capture listeners run before a document-capture one, so while a
  *  panel HINT request is pending, `swallowWhilePending` (App.tsx) drops every key, this one included;
  *  and GTK claims a chord in the shell before the WebView ever sees it (its prefix, the global HINT).
- *  Only the keydown is translated, so a Ctrl+[ leaves no Escape keyup behind. */
+ *  The Escape is let go as the key that made it is, so nothing counts it as held for good. */
 export function installCtrlBracketAsEscape(doc: Document): () => void {
+  /** The key that is down as an Escape. */
+  let made: string | null = null;
+  const onKeyUp = (event: KeyboardEvent) => {
+    if (made === null || (event.code || event.key) !== made) return;
+    made = null;
+    event.target?.dispatchEvent(new KeyboardEvent("keyup", { key: "Escape", code: "Escape", bubbles: true, composed: true }));
+  };
   const onKeyDown = (event: KeyboardEvent) => {
     if (!isCtrlBracket(event) || event.target === null) return;
+    made = event.code || event.key;
     event.preventDefault();
     event.stopImmediatePropagation();
     event.target.dispatchEvent(
@@ -41,5 +49,9 @@ export function installCtrlBracketAsEscape(doc: Document): () => void {
     );
   };
   doc.addEventListener("keydown", onKeyDown, true);
-  return () => doc.removeEventListener("keydown", onKeyDown, true);
+  doc.addEventListener("keyup", onKeyUp, true);
+  return () => {
+    doc.removeEventListener("keydown", onKeyDown, true);
+    doc.removeEventListener("keyup", onKeyUp, true);
+  };
 }

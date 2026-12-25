@@ -791,6 +791,8 @@ TESTS=
 . "$HERE/test_panel.sh"
 . "$HERE/test_extension.sh"
 . "$HERE/test_plugins.sh"
+. "$HERE/test_own_files.sh"
+. "$HERE/test_strangers.sh"
 
 # The scratch must be new: only the fixture server's own files may already be there.
 for e in "$S"/* "$S"/.[!.]*; do

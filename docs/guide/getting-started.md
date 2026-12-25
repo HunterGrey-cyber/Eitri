@@ -194,6 +194,13 @@ window keeps the `PATH` it was given and its log says why. To skip this, set `EI
 to give every program you start from the desktop the same `PATH` is a file in `~/.config/environment.d/` (for
 example `PATH=$HOME/.local/bin:$PATH` in `10-path.conf`), which systemd's user session reads at login.
 
+### Entries of `PATH` that are not absolute
+
+The agents, the window's Neovim, the Neovide of `eitri split` and the `git` behind turn review and path
+completion all work in your project directory. They get only the absolute entries of your `PATH`: an empty or relative one (`.`, `./node_modules/.bin`) would
+name a file of the project, so it is left out. A tool that lives in the project still runs through `npx`, an npm script,
+its path, or an absolute entry. The bottom terminal has your `PATH` as it is.
+
 ### Starting from a terminal
 
 Started from a terminal, `eitri` gives you the prompt back as soon as the window is up and prints nothing. The window

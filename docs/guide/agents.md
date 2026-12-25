@@ -187,8 +187,11 @@ and says so. A window that shows its editor in the other window attaches nothing
 `!` at the start of the box runs the rest as your own shell command, in the project, with your shell's aliases and
 functions. The output shows under it and goes to Claude, which then answers, as in the terminal. It asks nothing in any
 mode, and no permission rule applies: it is you running a command. During a turn it waits for the turn's end. `Ctrl+c`
-stops it, tells Claude nothing and puts the line back in the box. It has two minutes. `cd` lasts for your next `!` line
-in that tab, but does not move Claude's own commands. `respondToBashCommands` is not read: Claude always answers.
+stops it, tells Claude nothing and puts the line back in the box if that is empty; if you have typed something since, the
+box keeps your words and the line is in the prompt history. It has two minutes. `cd` lasts for your next `!` line in
+that tab, but does not move Claude's own commands. While a line runs or waits, its tab stays where it is: moving it to
+another window or to a terminal is refused, and so is `r` while one runs.
+`respondToBashCommands` is not read: Claude always answers.
 
 ### Images in a message
 

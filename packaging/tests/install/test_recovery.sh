@@ -4,8 +4,12 @@
 
 TESTS="$TESTS t_recover_stale_new"
 t_recover_stale_new() {
-	mkdir -p "$TH/.local/lib/eitri.new/leftover"
-	echo junk >"$TH/.local/lib/eitri.new/leftover/file"
+	# A copy stopped part-way: some of what a release has there, the last file cut off.
+	mkdir -p "$TH/.local/lib/eitri.new/plugins/markdown/web/dist"
+	echo junk >"$TH/.local/lib/eitri.new/eitri-tmux-shim"
+	chmod 0755 "$TH/.local/lib/eitri.new/eitri-tmux-shim"
+	: >"$TH/.local/lib/eitri.new/RELEASE"
+	echo junk >"$TH/.local/lib/eitri.new/plugins/markdown/web/dist/index.html"
 	serve 1.0.0
 	inst_net
 	expect_rc 0
@@ -37,8 +41,8 @@ t_recover_both_old_removed_first() {
 	serve 1.0.0
 	inst_net
 	expect_rc 0
-	mkdir -p "$TH/.local/lib/eitri.old/stale"
-	echo stale >"$TH/.local/lib/eitri.old/stale/file"
+	cp -R "$TH/.local/lib/eitri" "$TH/.local/lib/eitri.old"
+	echo 'an older one' >"$TH/.local/lib/eitri.old/shell"
 	serve 1.1.0 1.0.0
 	inst_net --stubs "$S/stubs-mvlog" --
 	expect_rc 0
@@ -54,6 +58,134 @@ t_recover_both_old_removed_first() {
 	if ! grep -F -x "mv -- $TH/.local/lib/eitri $TH/.local/lib/eitri.old" "$S/logs/mv.log" >/dev/null; then
 		fail "the swap's first rename was not seen: $(cat "$S/logs/mv.log")"
 	fi
+}
+
+# A folder of the user's own at one of the two names: an install that needs the name moves it to a backup, a run that does
+# not leaves it, and so does an uninstall. One thing in it that a release does not have, at any depth above a plugin's web/dist/, is enough.
+TESTS="$TESTS t_recover_leaves_a_users_own_old_and_new"
+t_recover_leaves_a_users_own_old_and_new() {
+	l=$TH/.local/lib
+	serve 1.0.0
+	inst_net
+	expect_rc 0
+	cp -R "$l/eitri" "$T/program"
+	for at in .notes 'shell RELEASE' plugins/notes.txt plugins/mine/x plugins/markdown/notes.txt plugins/markdown/web/src/main.ts \
+		plugins/markdown/web/.notes plugins/markdown/web/web/x plugins/markdown/web/eitri-plugin.toml notes.txt; do
+		rm -rf "$l/eitri.old" "$l/eitri.new"
+		for n in old new; do
+			cp -R "$T/program" "$l/eitri.$n"
+			mkdir -p "$l/eitri.$n/${at%"${at##*/}"}"
+			echo "mine, $n" >"$l/eitri.$n/$at"
+		done
+		before=$(snap "$l/eitri.old"; snap "$l/eitri.new")
+		inst -- --uninstall
+		expect_rc 0 "$at"
+		expect_out "$l/eitri.old was left alone: it is not what this installer leaves there"
+		expect_out "$l/eitri.new was left alone: it is not what this installer leaves there"
+		expect_absent "$l/eitri"
+		expect_eq "$(snap "$l/eitri.old"; snap "$l/eitri.new")" "$before" "the user's folders after an uninstall, $at"
+	done
+	# There is no Eitri now, and eitri.old has all of one, with something of the user's in it: it is not put back.
+	serve 1.1.0 1.0.0
+	plant_sidecar aaaaaaa
+	plant_sidecar bbbbbbb
+	inst_net
+	expect_rc 0
+	expect_out "$l/eitri.old was left alone: not everything in it is Eitri's"
+	expect_eq "$(installed_version)" 1.1.0 "the version installed beside the folder"
+	expect_absent "$l/eitri.new"
+	expect_eq "$(snap "$l/eitri.old"; snap "$l/eitri.new.bak-"*)" "$before" "the user's folders after an install"
+	rm -rf "$l"/eitri.new.bak-* "$l/eitri.old"
+	# Beside an Eitri that is there: a run with nothing to do leaves both names, and an upgrade needs them.
+	mkdir "$l/eitri.old"
+	echo mine >"$l/eitri.old/notes.txt"
+	ln -s "$T/program" "$l/eitri.new"
+	before=$(snap "$T/program")
+	inst_net
+	expect_rc 0
+	expect_out 'Eitri 1.1.0 is up to date'
+	expect_eq "$(cat "$l/eitri.old/notes.txt")" mine "the user's eitri.old after a run with nothing to do"
+	serve 1.2.0 1.1.0
+	plant_sidecar ccccccc
+	inst_net
+	expect_rc 0
+	expect_eq "$(installed_version)" 1.2.0 "the version after the upgrade"
+	expect_eq "$(cat "$l/eitri.old.bak-"*/notes.txt)" mine "the user's eitri.old after an upgrade"
+	expect_eq "$(readlink "$l/eitri.new.bak-"*)" "$T/program" "the user's link at eitri.new after an upgrade"
+	expect_eq "$(snap "$T/program")" "$before" "what the link leads to"
+	# A first install that fails takes no folder of theirs for the program it would put back.
+	inst -- --uninstall
+	expect_rc 0
+	mkdir "$l/eitri.old"
+	echo mine >"$l/eitri.old/notes.txt"
+	printf 'corrupted\n' >>"$(served 1.2.0)/eitri-1.2.0-x86_64-linux.tar.gz"
+	inst_net --version 1.2.0
+	expect_fail "a corrupted release"
+	expect_eq "$(cat "$l/eitri.old/notes.txt")" mine "the user's eitri.old after a failed install"
+}
+
+# A copy of the program with something of the user's in it, where Eitri itself is gone and the rest of the install is there: no
+# run takes it for the program, which a later upgrade or uninstall removes whole.
+TESTS="$TESTS t_recover_leaves_a_users_own_program"
+t_recover_leaves_a_users_own_program() {
+	for what in complete failed links; do
+		use_home "$T/home-$what"
+		l=$TH/.local/lib
+		serve 1.0.0
+		plant_sidecar aaaaaaa
+		inst_net
+		expect_rc 0 "$what"
+		mv "$l/eitri" "$l/eitri.old"
+		echo mine >"$l/eitri.old/notes.txt"
+		if [ "$what" = links ]; then
+			mkdir "$T/theirs"
+			for f in shell RELEASE; do
+				mv "$l/eitri.old/$f" "$T/theirs/$f"
+				ln -s "$T/theirs/$f" "$l/eitri.old/$f"
+			done
+		fi
+		before=$(snap "$l/eitri.old")
+		if [ "$what" = failed ]; then
+			cp "$(served 1.0.0)/eitri-1.0.0-x86_64-linux.tar.gz" "$T/whole.tar.gz"
+			rm "$(data_of)/licenses/eitri/.installed-version"
+			printf 'corrupted\n' >>"$(served 1.0.0)/eitri-1.0.0-x86_64-linux.tar.gz"
+			inst_net
+			expect_fail "a corrupted release"
+			cp "$T/whole.tar.gz" "$(served 1.0.0)/eitri-1.0.0-x86_64-linux.tar.gz"
+		else
+			inst_net
+			expect_rc 0 "$what"
+			expect_eq "$(installed_version)" 1.0.0 "the version, $what"
+		fi
+		expect_eq "$(snap "$l/eitri.old")" "$before" "the user's folder after a run, $what"
+		inst -- --uninstall
+		expect_rc 0 "$what"
+		expect_eq "$(snap "$l/eitri.old")" "$before" "the user's folder after an uninstall, $what"
+	done
+}
+
+# One file of the user's under a name Eitri's has is no leftover; the start of a copy is one.
+TESTS="$TESTS t_recover_leaves_a_folder_with_one_of_eitris_names"
+t_recover_leaves_a_folder_with_one_of_eitris_names() {
+	l=$TH/.local/lib
+	for f in shell RELEASE eitri-setup; do
+		for n in old new; do
+			mkdir -p "$l/eitri.$n"
+			echo mine >"$l/eitri.$n/$f"
+		done
+		inst -- --uninstall
+		expect_rc 0 "$f"
+		for n in old new; do expect_eq "$(cat "$l/eitri.$n/$f" 2>&1)" mine "the user's $f in eitri.$n"; done
+		rm -rf "$l/eitri.old" "$l/eitri.new"
+	done
+	mkdir "$l/eitri.new" "$l/eitri.old"
+	: >"$l/eitri.new/RELEASE"
+	printf '\177ELF' >"$l/eitri.old/shell"
+	chmod 0755 "$l/eitri.old/shell"
+	inst -- --uninstall
+	expect_rc 0
+	expect_absent "$l/eitri.new"
+	expect_absent "$l/eitri.old"
 }
 
 TESTS="$TESTS t_lock_live_refuses"

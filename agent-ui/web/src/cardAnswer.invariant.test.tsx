@@ -276,8 +276,13 @@ describe("(b) only a fresh, armed press on the root answers", () => {
 
   it("a 1 before card mode is painted answers nothing and says it is arming", () => {
     const { container, root } = setup();
-    let frame: FrameRequestCallback | undefined;
-    vi.stubGlobal("requestAnimationFrame", (run: FrameRequestCallback) => { frame = run; return 1; });
+    let frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (run: FrameRequestCallback) => frames.push(run));
+    const frame = (now: number) => {
+      const due = frames;
+      frames = [];
+      for (const run of due) run(now);
+    };
     fireEvent.keyDown(root, { key: "n", code: "KeyN", altKey: true });
     fireEvent.keyUp(root, { key: "n", code: "KeyN", altKey: true });
     expect(inCardMode(container)).toBe(true);
@@ -287,8 +292,8 @@ describe("(b) only a fresh, armed press on the root answers", () => {
     fireEvent.keyUp(root, { key: "1", code: "Digit1" });
     wait(CARD_ARM_MS + 1000);
     expect(answers()).toEqual([]);
-    act(() => frame!(performance.now()));
-    act(() => frame!(performance.now()));
+    act(() => frame(performance.now()));
+    act(() => frame(performance.now()));
     wait(CARD_ARM_MS + 100);
     fireEvent.keyDown(root, { key: "1", code: "Digit1" });
     fireEvent.keyUp(root, { key: "1", code: "Digit1" });

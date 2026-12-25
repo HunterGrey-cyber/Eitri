@@ -360,10 +360,16 @@ impl PaneSwitchChannel {
     fn child_env_over(&self, host_path: Result<String, std::env::VarError>) -> Vec<(String, String)> {
         let mut env = Vec::new();
         let bin_dir = self.dir.join("bin");
+        // Only the host's absolute entries go after the shim's, or the system's when it has none.
+        let absolute = |path: Option<&str>| {
+            let kept = agent::jsonrpc_link::child_path(path.map(std::ffi::OsStr::new));
+            kept.and_then(|kept| kept.into_string().ok())
+                .unwrap_or_else(|| path.unwrap_or_default().to_owned())
+        };
         let path = match host_path {
             _ if !self.shim => None,
-            Ok(existing) => Some(format!("{}:{}", bin_dir.display(), existing)),
-            Err(std::env::VarError::NotPresent) => Some(bin_dir.display().to_string()),
+            Ok(existing) => Some(format!("{}:{}", bin_dir.display(), absolute(Some(&existing)))),
+            Err(std::env::VarError::NotPresent) => Some(format!("{}:{}", bin_dir.display(), absolute(None))),
             Err(std::env::VarError::NotUnicode(_)) => {
                 eprintln!("[pane_switch] PATH is not UTF-8 -- no fake tmux for nvim; Ctrl+h/j/k/l use the fallback");
                 None
@@ -1434,8 +1440,17 @@ mod tests {
             .child_env_over(Err(std::env::VarError::NotPresent))
             .into_iter()
             .collect();
-        assert_eq!(unset["PATH"], dir.join("bin").display().to_string());
+        assert_eq!(unset["PATH"], format!("{}:/usr/bin:/bin", dir.join("bin").display()));
         assert!(unset.contains_key("TMUX"));
+        // The shim's own entry is absolute, so it must not stand in for a `PATH` that names no absolute one: nvim itself
+        // is looked up on this value.
+        for host in ["", ".", "bin:"] {
+            let env = channel.child_env_over(Ok(host.to_owned()));
+            assert!(
+                env.contains(&("PATH".to_owned(), unset["PATH"].clone())),
+                "{host:?}: {env:?}"
+            );
+        }
         std::mem::forget(channel);
     }
 

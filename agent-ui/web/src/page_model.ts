@@ -160,8 +160,9 @@ export type PageModel = {
   /** The inline rename field's tab and prefilled text (`prefix ,`), or `null`. The tab bar is shown even with
    *  one tab while this is set. */
   renaming: { tab: TabId; initial: string } | null;
-  /** `queue_taken`, for the composer to merge into its box. */
-  queueTaken: { texts: string[]; seq: number } | null;
+  /** `queue_taken`, for the composer to merge into its box (`intoEmpty`: a stopped `!` line, taken only into an
+   *  empty box). */
+  queueTaken: { texts: string[]; seq: number; intoEmpty?: boolean } | null;
   /** The active tab's draft images (`draft_attachments`, `attachment_state`); none and not offered until the host
    *  says, and after a switch until the new tab's draft arrives. */
   draftImages: DraftImages;
@@ -443,7 +444,7 @@ function reduceEnvelope(model: PageModel, envelope: Envelope): PageModel {
     case "queue_taken":
       return {
         ...model, queueTakenSequence: model.queueTakenSequence + 1,
-        queueTaken: { texts: envelope.texts, seq: model.queueTakenSequence + 1 }
+        queueTaken: { texts: envelope.texts, seq: model.queueTakenSequence + 1, intoEmpty: envelope.intoEmpty === true }
       };
     case "hello":
       return { ...model, hello: envelope };

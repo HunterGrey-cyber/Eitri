@@ -141,7 +141,7 @@ t_uninstall_removes_the_extension_and_tidies_empty_parents() {
 	expect_rc 0
 	inst -- --uninstall --dry-run
 	expect_rc 0
-	expect_out "would run: 'rm' '-rf' '--' '$(ext_dir)'"
+	expect_out "would remove Eitri's own files from $(ext_dir), "
 	expect_file "$(ext_dir)/extension.js"
 	inst -- --uninstall
 	expect_rc 0

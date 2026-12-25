@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import App from "./App";
 import { accumulateMotionCount, HINT_PENDING_TIMEOUT_MS, jumpTarget, MAX_MOTION_COUNT } from "./app/motion";
@@ -591,6 +591,8 @@ describe("literal_key C-a (send-prefix from shell's prefix)", () => {
     dispatch({ kind: "literal_key", key: "C-a" });
     expect(textarea.selectionStart).toBe(0);
     expect(textarea.selectionEnd).toBe(textarea.value.length);
+    // No key of it comes up in the page, which is when the host's script tells what is selected.
+    expect(posted.filter((message) => message.type === "copy_primary")).toEqual([{ type: "copy_primary", text: "hello world" }]);
   });
 
   it("does nothing in BROWSE, where no text field has focus", () => {
@@ -3652,7 +3654,7 @@ describe("typing never answers a card", () => {
   it("in card mode, a key just before a digit refuses it at once, and says so", () => {
     const { container } = arrivedOnACard();
     armedCardMode();
-    press("x");
+    press("F2");
     wait(100);
     press("1");
     expect(band(container)).toBe(cardArmingFlash("1"));
@@ -6382,6 +6384,9 @@ describe("App global HINT: the panel's half", () => {
       expect(marked(container)).toEqual([]);
     });
     it("a streamed delta that re-renders the landed block takes the mark with it", () => {
+      // A drawing that takes over 8 ms is followed by a rest (`StreamingMarkdown`), and the next delta would wait it out.
+      const clock = vi.spyOn(performance, "now").mockReturnValue(performance.now());
+      onTestFinished(() => clock.mockRestore());
       const { container } = started();
       events(
         { type: "user_prompt_submitted", text: "list it" },
@@ -7779,6 +7784,17 @@ describe("App refused commands", () => {
     expect(container.querySelector(".command-notice")!.textContent).toContain(SESSION_ENDED_BEFORE_SEND);
   });
 
+  it("keeps the words typed while a ! line ran when the line is stopped, and Enter sends them as words", () => {
+    const { container } = startedApp();
+    const box = container.querySelector("textarea")!;
+    fireEvent.change(box, { target: { value: "make clean" } });
+    dispatch({ kind: "queue_taken", tab: 1, texts: ["!sleep 60"], intoEmpty: true });
+    expect(box.value).toBe("make clean");
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(lastOfType("run_shell")).toBeUndefined();
+    expect(lastOfType("send_message")!.text).toBe("make clean");
+  });
+
   it("restores the same text a second time when it is refused again", () => {
     const { container } = startedApp();
     for (const _ of [0, 1]) {
@@ -7840,6 +7856,17 @@ describe("App refused commands", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("puts a refused ! line after the text typed since, so Enter cannot run that text", () => {
+    const { container } = startedApp();
+    const box = container.querySelector("textarea")!;
+    fireEvent.change(box, { target: { value: "!sleep 60" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    const requestId = lastOfType("run_shell")!.request_id;
+    fireEvent.change(box, { target: { value: "make clean" } });
+    dispatch({ kind: "command_result", requestId, ok: false, error: "transport refused" });
+    expect(box.value).toBe("make clean\n!sleep 60");
   });
 
   /* A first message put off by the trust question is refused and followed by a `draft` that holds Rust's copy
@@ -11566,6 +11593,34 @@ describe("entering bypass asks first", () => {
     }
   });
 
+  it("a y in slowly typed words, less than a second behind the last key, enters nothing and says how", () => {
+    fakeClock();
+    try {
+      for (const gap of [300, 500, 900]) {
+        posted = [];
+        const { container, root } = liveConversation();
+        // Slow prose in BROWSE: Space and m of "test my code" ask for the next mode, and the y comes in the same rhythm.
+        fireEvent.keyDown(root, { key: "m" });
+        act(() => vi.advanceTimersByTime(20));
+        dispatchBypassConfirm();
+        act(() => vi.advanceTimersByTime(gap));
+        fireEvent.keyDown(root, { key: "y" });
+        expect(posted.filter((m) => m.type === "confirm_bypass"), `${gap}`).toEqual([]);
+        expect(container.querySelector(".band-message")?.textContent, `${gap}`).toContain("y must be pressed on its own to enter bypass");
+        // The refused y holds up no other: asked again by Shift+Tab, a quarter second is enough.
+        fireEvent.keyDown(root, { key: "Tab", shiftKey: true });
+        dispatchBypassConfirm({ nonce: 8 });
+        act(() => vi.advanceTimersByTime(300));
+        fireEvent.keyDown(root, { key: "y" });
+        expect(lastOfType("confirm_bypass"), `${gap}`).toMatchObject({ nonce: 8 });
+        cleanup();
+      }
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("Y (capital) does the same as y", () => {
     fakeClock();
     try {
@@ -12268,6 +12323,8 @@ describe("the prompt and the chooser take the keys whole", () => {
     enterInputMode(container);
     const box = container.querySelector<HTMLTextAreaElement>(".composer textarea")!;
     expect(document.activeElement).toBe(box);
+    // From the box only this key asks.
+    fireEvent.keyDown(box, { key: "Tab", shiftKey: true });
     dispatch({ kind: "confirm_bypass", tab: 1, scope: "tab", nonce: 22, lines: ["Switch to bypass? (y/n)"] });
     wait(300);
     expect(container.querySelector(".band-prompt")).not.toBeNull();

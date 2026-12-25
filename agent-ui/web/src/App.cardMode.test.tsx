@@ -505,14 +505,19 @@ describe("card mode answers only an armed, fresh press with nothing after it", (
 
   it("a digit queued in a stall (pressed before the paint, handled after it) answers nothing", () => {
     const { container } = started();
-    let frame: FrameRequestCallback = () => {};
-    vi.stubGlobal("requestAnimationFrame", (run: FrameRequestCallback) => { frame = run; return 1; });
+    let frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (run: FrameRequestCallback) => frames.push(run));
+    const frame = (now: number) => {
+      const due = frames;
+      frames = [];
+      for (const run of due) run(now);
+    };
     altN();
     wait(CARD_ARM_MS + 1_000);
     const pressed = Date.now();
     wait(100);
-    act(() => frame!(performance.now()));
-    act(() => frame!(performance.now()));
+    act(() => frame(performance.now()));
+    act(() => frame(performance.now()));
     arm();
     const event = new KeyboardEvent("keydown", { key: "1", bubbles: true, cancelable: true });
     Object.defineProperty(event, "timeStamp", { value: pressed });

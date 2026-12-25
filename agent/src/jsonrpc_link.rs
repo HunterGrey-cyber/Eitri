@@ -197,6 +197,28 @@ pub fn resolve_program(name: &OsStr, path_var: Option<&OsStr>, is_file: impl Fn(
         .find(|candidate| is_file(candidate))
 }
 
+/// What `PATH` must become for a child that runs in a project, given the one it would have: its absolute entries as
+/// they are spelt, since an empty or relative one is searched in the project. `/usr/bin:/bin` when none is absolute or
+/// there is no `PATH` (without one a shell fills in its own default, which in Debian's bash ends in `.`). `None` when
+/// every entry is absolute: it stays as it is.
+pub fn child_path(path: Option<&OsStr>) -> Option<OsString> {
+    let kept = std::env::join_paths(std::env::split_paths(path.unwrap_or_default()).filter(|dir| dir.is_absolute()))
+        .ok()
+        .filter(|kept| !kept.is_empty())
+        .unwrap_or_else(|| "/usr/bin:/bin".into());
+    (path != Some(kept.as_os_str())).then_some(kept)
+}
+
+/// Gives `command` only the absolute entries of the `PATH` it would run with ([`child_path`]). Called once its
+/// environment is set.
+pub fn keep_absolute_path(command: &mut Command) {
+    let own = command.get_envs().find(|(name, _)| *name == "PATH");
+    let path = own.map_or_else(|| std::env::var_os("PATH"), |(_, value)| value.map(OsStr::to_os_string));
+    if let Some(path) = child_path(path.as_deref()) {
+        command.env("PATH", path);
+    }
+}
+
 /// Everything a stopped link held that the agent has not seen answered or the owner has not been
 /// given, as data another process can take the conversation up from.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -703,7 +725,8 @@ struct Parked {
 
 impl JsonRpcLink {
     /// Starts the child with piped stdio in `spec.cwd`, leading a process group of its own so that
-    /// shutting down can end what it started too. Its environment is the caller's except for what `spec.env` and `spec.env_remove` say.
+    /// shutting down can end what it started too. Its environment is the caller's except for what `spec.env` and
+    /// `spec.env_remove` say, and its `PATH` keeps only the absolute entries ([`keep_absolute_path`]).
     pub fn spawn(spec: LinkSpec) -> io::Result<JsonRpcLink> {
         if !spec.program.is_absolute() {
             return Err(io::Error::new(
@@ -725,6 +748,7 @@ impl JsonRpcLink {
         for (name, value) in &spec.env {
             command.env(name, value);
         }
+        keep_absolute_path(&mut command);
         let mut child = command.spawn()?;
         let pid = child.id();
         let (Some(stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take())

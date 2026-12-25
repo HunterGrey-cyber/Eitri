@@ -654,6 +654,78 @@ fn a_hunk_revert_records_the_lines_it_covers() {
     f.shut_down();
 }
 
+const SESSION_REVERT_REFUSED: &str = "the whole session can include your own edits, so x takes nothing back here; press S, then take changes back turn by turn";
+
+/// `x` in the view of the whole session, on a file row (`target` is `"file"`) or on a hunk.
+fn revert_in_session(id: &str, tab: TabId, turn: u32, path: &str, target: Json) -> InboundMessage {
+    msg(
+        json!({"type":"review_revert","request_id":id,"tab":tab.0,"turn":turn,"scope":"session","path":path,
+        "target":target}),
+    )
+}
+
+/// One turn changed `a.txt`, the person then added a line to it and created `mine.txt`, and a second turn
+/// changed `b.txt`; returns the numbers of the two turns.
+fn own_work_between_two_turns(name: &str) -> (Fixture, u32, u32) {
+    let (mut f, first) = changed_once(name);
+    f.write("a.txt", OWN_LINE_ADDED, 0o644);
+    f.write("mine.txt", b"mine\n", 0o644);
+    let second = f.turn(|f| f.write("b.txt", b"agent\n", 0o644));
+    (f, first, second)
+}
+
+const OWN_LINE_ADDED: &[u8] = b"one\nTWO\nthree\nmine\n";
+
+#[test]
+fn a_hunk_of_the_whole_session_is_not_reverted_and_the_answer_says_how_to() {
+    let (mut f, first, second) = own_work_between_two_turns("session-hunk");
+    let hunk_of = |f: &Fixture, turn, scope| {
+        let job = f.tabs.review_diff_job(f.tab, turn, scope, "a.txt").unwrap();
+        job.run().unwrap().hunks.unwrap().remove(0)
+    };
+    let hunk = hunk_of(&f, second, Scope::Session);
+    let editor = FakeEditor::answering(clear_buffer());
+    let target = json!({"hunk": hunk.id, "header": hunk.header});
+    let outs = f.run(
+        editor.rpc(),
+        "r1",
+        revert_in_session("r1", f.tab, second, "a.txt", target),
+    );
+    assert_eq!(f.read("a.txt"), OWN_LINE_ADDED, "the file is as the person saved it");
+    assert_eq!(result_of(&outs, "r1"), Err(SESSION_REVERT_REFUSED.to_string()));
+    assert_eq!(editor.asked(), 0, "nothing was started");
+
+    // What the answer names works: the turn's own hunk goes back and the person's line stays.
+    let hunk = hunk_of(&f, first, Scope::Turn);
+    let message = revert_hunk("r2", f.tab, first, "a.txt", hunk.id, &hunk.header);
+    let outs = f.run(editor.rpc(), "r2", message);
+    assert_eq!(result_of(&outs, "r2"), Ok(None));
+    assert_eq!(f.read("a.txt"), b"one\ntwo\nthree\nmine\n");
+    f.shut_down();
+}
+
+#[test]
+fn a_file_the_person_edited_between_turns_is_not_reverted_in_the_whole_session() {
+    let (mut f, _, second) = own_work_between_two_turns("session-file");
+    let editor = FakeEditor::answering(clear_buffer());
+    let message = revert_in_session("r1", f.tab, second, "a.txt", json!("file"));
+    let outs = f.run(editor.rpc(), "r1", message);
+    assert_eq!(f.read("a.txt"), OWN_LINE_ADDED, "the file is as the person saved it");
+    assert_eq!(result_of(&outs, "r1"), Err(SESSION_REVERT_REFUSED.to_string()));
+    f.shut_down();
+}
+
+#[test]
+fn a_file_the_person_created_between_turns_is_not_deleted_in_the_whole_session() {
+    let (mut f, _, second) = own_work_between_two_turns("session-created");
+    let editor = FakeEditor::answering(clear_buffer());
+    let message = revert_in_session("r1", f.tab, second, "mine.txt", json!("file"));
+    let outs = f.run(editor.rpc(), "r1", message);
+    assert!(f.file("mine.txt").exists(), "the person's file is still there");
+    assert_eq!(result_of(&outs, "r1"), Err(SESSION_REVERT_REFUSED.to_string()));
+    f.shut_down();
+}
+
 #[test]
 fn no_editor_refuses_and_nothing_is_written() {
     let (mut f, n) = changed_once("no-editor");

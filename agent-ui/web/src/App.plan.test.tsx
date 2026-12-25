@@ -93,14 +93,17 @@ const pill = (c: HTMLElement) => c.querySelector('[data-testid="mode-pill"]')?.t
 const flash = (c: HTMLElement) => { act(() => widen(c)); return c.querySelector(".band-message")?.textContent; };
 
 describe("plan mode in the page", () => {
-  it("the dock replaces the composer and gives it back after settlement", () => {
+  it("the dock waits over a draft, replaces the composer once the person goes to it, and gives it back after settlement", () => {
     const { container, press, root } = setup({ planning: planning("planning") });
     press("i", {}, root);
     const composer = container.querySelector<HTMLTextAreaElement>('[aria-label="Message the agent"]')!;
     fireEvent.change(composer, { target: { value: "kept draft" } });
     propose();
     expect(container.querySelector(".plan-dock")).toBeTruthy();
-    expect(composer.closest("[hidden]")).toBeTruthy();
+    expect(composer.closest("[hidden]")).toBeNull();
+    expect(document.activeElement).toBe(composer);
+    pause(300); press("Escape"); pause(300); press("i", {}, root);
+    expect(container.querySelector<HTMLElement>(".composer")!.hidden).toBe(true);
     expect(document.activeElement?.closest(".plan-dock")).toBeTruthy();
     expect(container.querySelector(".plan-dock .plan-body h1")?.textContent).toBe("Ship it");
     expect(container.textContent).toContain("Claude says it will need");

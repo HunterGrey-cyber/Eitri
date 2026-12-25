@@ -179,7 +179,9 @@ fn give_back(state: &mut AgentPanelState, dropped: Vec<Waiting>, out: &mut Outbo
             if !open.draft().trim().is_empty() {
                 texts.push(open.draft().to_owned());
             }
-            state.tabs.set_draft(tab, &texts.join("\n\n"));
+            state
+                .tabs
+                .set_draft(tab, &eitri_core::tab_set::join_draft(texts, "\n\n"));
         }
     }
 }

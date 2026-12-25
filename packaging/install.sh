@@ -81,6 +81,8 @@ NV_LICENCE_FILES='LICENSE THIRD-PARTY-LICENSES SOURCE'
 NV_MAIN_DESKTOP=cn.huntergrey.eitri.desktop
 NV_DESKTOP='cn.huntergrey.eitri.desktop cn.huntergrey.eitri.Panel.desktop cn.huntergrey.eitri.Page.desktop'
 NV_OLD_DESKTOP=eitri.desktop
+# Every file this installer writes into a sidecar's own directory, the bundled one's or an update's.
+NV_SIDECAR_FILES='verdandi-claude-sidecar BUILD LICENSE.md NODE-LICENSE'
 # The nvim plugin that adds :EitriPanel: in the release tarball at share/eitri/eitri.nvim/<this path>, and
 # installed to $XDG_DATA_HOME/eitri/eitri.nvim/<this path>. Not under eitri/nvim/: that directory holds
 # the private nvim versions this installer scans and removes. A test holds this list to the committed
@@ -104,11 +106,32 @@ NV_SHIPPED_PLUGINS='markdown agents-strips agents-top agents-pass'
 # share/icons/<this path> and goes to $XDG_DATA_HOME/icons/<this path> (packaging/release_check.py's
 # role table holds the tarball to exactly this set, and a test holds the two lists equal).
 NV_ICON_FILES='hicolor/16x16/apps/cn.huntergrey.eitri.png hicolor/24x24/apps/cn.huntergrey.eitri.png hicolor/32x32/apps/cn.huntergrey.eitri.png hicolor/48x48/apps/cn.huntergrey.eitri.png hicolor/64x64/apps/cn.huntergrey.eitri.png hicolor/128x128/apps/cn.huntergrey.eitri.png hicolor/256x256/apps/cn.huntergrey.eitri.png hicolor/512x512/apps/cn.huntergrey.eitri.png hicolor/scalable/apps/cn.huntergrey.eitri.svg'
+# What each of NV_DESKTOP and NV_ICON_FILES holds, as NAME=SHA256, an entry's with nothing after its Exec= (that line is
+# written for the home it is in). A package's user overrides its entry or icon at the very path this installer writes, so
+# one there with anything else in it is theirs (shipped). A change to one of the files changes its sum here: the
+# harness's uninstalls keep the file otherwise, and fail.
+NV_SHIPPED_SUMS='cn.huntergrey.eitri.desktop=2138c7c2dc886f6e851595b3cd8dd742be72c9417201a0013a62bd92f99b4b5a
+cn.huntergrey.eitri.Panel.desktop=38aa9a3d4ddc50d7c06fd04109de00230539ef2e7cf7743eb27f60f9b7547665
+cn.huntergrey.eitri.Page.desktop=4ddf361d589781f18507eabc0c5f53cbdd81cf176af11d159b233d3b099a862b
+hicolor/16x16/apps/cn.huntergrey.eitri.png=ff89a8fc05273ed0912e5b1e72fd3ef09e39faa62f574de64d64a7e33c46bbf4
+hicolor/24x24/apps/cn.huntergrey.eitri.png=85118f646d84cab9708c133653f3cbbb38590fc65bc8cfb634253cec7f24c591
+hicolor/32x32/apps/cn.huntergrey.eitri.png=1abf976aaed0523fad70443c95893078b7dc6f9cd645fff9808203eda570396a
+hicolor/48x48/apps/cn.huntergrey.eitri.png=9ef6b7fac9653cdb8fabefd476c387e9ab296e2b98dce631c723cbfc5bda1dc8
+hicolor/64x64/apps/cn.huntergrey.eitri.png=637e347b3bf0ac7485b83948b16ce9f4d122fcb8f23e9a529f5b5c3b90146d62
+hicolor/128x128/apps/cn.huntergrey.eitri.png=d79c009d8dbc89ec61232663e53fd2ae35fa8588600ec074b76beda6c0eb02ec
+hicolor/256x256/apps/cn.huntergrey.eitri.png=437807ceecce819a9d3e0c03af84e25eb2f88f82dbf9d76f9e53d661a30a9433
+hicolor/512x512/apps/cn.huntergrey.eitri.png=409eec61bc3df0c6a644b7bd69b5f3a4043c8fb1aab488651290db042b85f475
+hicolor/scalable/apps/cn.huntergrey.eitri.svg=36e9928cc217bb1ff17118a4fedf84f74b093c52f9a5d40e4f1416ad391dd5ad'
 NV_VERSION_ERE='[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?'
 # A sidecar version, as a tab reads it. It names a directory, so a number has one spelling, and 18 digits
 # are what every reader can compare. Nothing that parses here is refused by a tab.
 NV_SIDECAR_NUMBER_ERE='(0|[1-9][0-9]{0,17})'
 NV_SIDECAR_VERSION_ERE="$NV_SIDECAR_NUMBER_ERE\\.$NV_SIDECAR_NUMBER_ERE\\.$NV_SIDECAR_NUMBER_ERE(-rc\\.$NV_SIDECAR_NUMBER_ERE)?"
+# The directories this installer makes in sidecar/updates: a version, the .VERSION.tmp.PID it is put together in, and
+# that with .aside, for what it takes the place of. And a private nvim's: X.Y.Z and X.Y.Z.tmp.PID, the numbers as a
+# sidecar version's, so 0.011.4 is not one.
+NV_UPDATE_DIR_ERE="$NV_SIDECAR_VERSION_ERE|\\.$NV_SIDECAR_VERSION_ERE\\.tmp\\.[1-9][0-9]*(\\.aside)?"
+NV_NVIM_DIR_ERE="$NV_SIDECAR_NUMBER_ERE\\.$NV_SIDECAR_NUMBER_ERE\\.$NV_SIDECAR_NUMBER_ERE(\\.tmp\\.[1-9][0-9]*)?"
 NV_ISSUES='https://github.com/HunterGrey-cyber/eitri/issues'
 # Reads a sidecar's --version --json on stdin and prints what a sidecar update compares with its signed
 # manifest, one KEY=value line each. Run by the pinned Node; POSIX sh has no JSON parser.
@@ -201,6 +224,9 @@ LOCK_HELD=0
 TAKEOVER_HELD=0
 NV_LOCK=
 NV_NEW_CREATED=0
+# This run has moved the program to eitri.old (swap_in).
+NV_OLD_MOVED=0
+NV_LIBROOT_CREATED=0
 NV_CACHE_CREATED=0
 # Every download's bounds: refused past 1 GiB (the release tarball and the Node, nvim and Skia
 # archives are tens of MB); an attempt is given up when it moves under 1 KiB/s for a minute or cannot
@@ -240,6 +266,10 @@ NV_UPDATE_TMP=
 NV_UPDATE_ASIDE=
 NV_UPDATE_DEST=
 NV_SELECTED_TMP=
+# The temporary names this run has written under (stage), one a line.
+NV_STAGED=
+# The RELEASE a --checkout run has written for itself.
+NV_SOURCE_RELEASE=
 
 say() { printf 'eitri: %s\n' "$*"; }
 warn() { printf 'eitri: warning: %s\n' "$*" >&2; }
@@ -1127,6 +1157,28 @@ install_nvim_version() {
 	_inv_version=$1
 	_inv_sha=$2
 	_inv_tolerant=$3
+	# A version directory already there is replaced. A file or a link of that name is the user's, and so is anything at
+	# the temporary name, which has this run's process id, and a directory behind a link that leads to one of another name
+	# (~/.local/share/eitri linked to ~/.config, say, whose nvim is the user's): an uninstall judges it so too.
+	_inv_dest=$NV_DATA/eitri/nvim/$_inv_version
+	_inv_tmp=$_inv_dest.tmp.$$
+	for _inv_p in "$_inv_dest" "$_inv_tmp"; do
+		if [ ! -e "$_inv_p" ] && [ ! -L "$_inv_p" ]; then continue; fi
+		_inv_why=
+		_inv_real=$(cd -P -- "$NV_DATA/eitri/nvim" 2>/dev/null && pwd -P) || _inv_real=
+		case $_inv_real in
+		*/eitri/nvim)
+			if [ "$_inv_p" = "$_inv_tmp" ]; then
+				_inv_why="$_inv_p is already there, so it was not replaced: move it away yourself, or re-run (another run uses another name)"
+			elif [ -L "$_inv_p" ] || [ ! -d "$_inv_p" ]; then _inv_why="$_inv_p is not a directory of Eitri's, so it was not replaced: move it away yourself"; fi
+			;;
+		*) _inv_why="$_inv_p is really in ${_inv_real:-a directory that cannot be entered}, which is not Eitri's, so it was not replaced: move it away yourself, or remove the link to it" ;;
+		esac
+		if [ -z "$_inv_why" ]; then continue; fi
+		if [ "$_inv_tolerant" != 1 ]; then die "$_inv_why"; fi
+		warn "$_inv_why"
+		return 0
+	done
 	_inv_workdir=$NV_CACHE_NV/nvim-build
 	rm -rf -- "$_inv_workdir" || die "cannot remove the stale nvim build directory $_inv_workdir"
 	mkdir -p -- "$_inv_workdir" || die "cannot create $_inv_workdir"
@@ -1154,10 +1206,8 @@ install_nvim_version() {
 		die "nvim-linux-x86_64.tar.gz did not extract to bin/nvim: report it at $NV_ISSUES"
 	fi
 	mkdir -p -- "$NV_DATA/eitri/nvim" || die "cannot create $NV_DATA/eitri/nvim"
-	_inv_dest=$NV_DATA/eitri/nvim/$_inv_version
-	_inv_tmp=$_inv_dest.tmp.$$
+	temp_free "$_inv_tmp"
 	NV_NVIM_TMP_DEST=$_inv_tmp
-	rm -rf -- "$_inv_tmp" || die "cannot remove the stale $_inv_tmp"
 	mv -- "$_inv_extract" "$_inv_tmp" || die "cannot move the extracted nvim into place"
 	rm -rf -- "$_inv_dest" || die "cannot remove the stale $_inv_dest"
 	mv -- "$_inv_tmp" "$_inv_dest" || die "cannot move the extracted nvim into $_inv_dest"
@@ -2320,39 +2370,27 @@ on_exit() {
 	if [ "$LOCK_HELD" = 1 ]; then
 		if [ "$_oe_rc" != 0 ] && [ "$NV_LEAVE_LIB" != 1 ]; then
 			if [ "$NV_NEW_CREATED" = 1 ]; then rm -rf -- "$NV_LIB.new" 2>/dev/null || :; fi
-			if [ ! -e "$NV_LIB" ] && [ -d "$NV_LIB.old" ]; then mv -- "$NV_LIB.old" "$NV_LIB" 2>/dev/null || :; fi
+			if [ "$NV_OLD_MOVED" = 1 ] && [ ! -e "$NV_LIB" ] && [ -d "$NV_LIB.old" ]; then mv -- "$NV_LIB.old" "$NV_LIB" 2>/dev/null || :; fi
 			# unpack_new can create NV_LIBROOT before a later fatal step. rmdir removes it only while
-			# empty, preserving any install or eitri.old already there.
-			rmdir -- "$NV_LIBROOT" 2>/dev/null || :
+			# empty, preserving any install or eitri.old already there, and only when this run made it.
+			if [ "$NV_LIBROOT_CREATED" = 1 ]; then rmdir -- "$NV_LIBROOT" 2>/dev/null || :; fi
 		fi
-		# The temporary names a write goes through before its `mv` (none is left on success).
-		for _oe_t in "$NV_BINDIR/.eitri.tmp.$$" \
-			"$NV_DATA/licenses/eitri/.LICENSE.tmp.$$" "$NV_DATA/licenses/eitri/.NOTICE.tmp.$$" \
-			"$NV_DATA/licenses/eitri/.THIRD-PARTY-LICENSES.tmp.$$" \
-			"$NV_DATA/licenses/eitri/.SOURCE.tmp.$$" "$NV_DATA/licenses/eitri/.installed-version.tmp.$$"; do
-			rm -f -- "$_oe_t" 2>/dev/null || :
-		done
-		for _oe_i in $NV_ICON_FILES; do
-			rm -f -- "$NV_DATA/icons/${_oe_i%/*}/.${_oe_i##*/}.tmp.$$" 2>/dev/null || :
-		done
-		for _oe_i in $NV_DESKTOP; do
-			rm -f -- "$NV_DATA/applications/.$_oe_i.tmp.$$" 2>/dev/null || :
-		done
-		for _oe_i in $NV_PLUGIN_FILES; do
-			rm -f -- "$NV_DATA/eitri/eitri.nvim/${_oe_i%/*}/.${_oe_i##*/}.tmp.$$" 2>/dev/null || :
-		done
-		for _oe_i in $NV_EXT_FILES; do
-			rm -f -- "$NV_DATA/gnome-shell/extensions/$NV_EXT_ID/.$_oe_i.tmp.$$" 2>/dev/null || :
-		done
+		# The temporary names this run's writes went through before their `mv` (none is left on success).
+		_oe_ifs=$IFS
+		IFS=$NV_NL
+		set -f
+		for _oe_t in $NV_STAGED; do rm -f -- "$_oe_t" 2>/dev/null || :; done
+		set +f
+		IFS=$_oe_ifs
 		if [ -n "${NV_SIDECAR_TMP-}" ]; then rm -f -- "$NV_SIDECAR_TMP" 2>/dev/null || :; fi
 		if [ -n "${NV_NVIM_TMP_DEST-}" ]; then rm -rf -- "$NV_NVIM_TMP_DEST" 2>/dev/null || :; fi
 		# A sidecar update stopped part-way: its unfinished copy goes, and whatever it set aside comes
 		# back unless the new directory has already taken its place.
-		if [ -n "$NV_UPDATE_TMP" ]; then rm -rf -- "$NV_UPDATE_TMP" 2>/dev/null || :; fi
+		if [ -n "$NV_UPDATE_TMP" ]; then remove_own "$NV_UPDATE_TMP" "$NV_SIDECAR_FILES" ''; fi
 		if [ -n "$NV_SELECTED_TMP" ]; then rm -f -- "$NV_SELECTED_TMP" 2>/dev/null || :; fi
 		if [ -n "$NV_UPDATE_ASIDE" ]; then
 			if [ -e "$NV_UPDATE_DEST" ] || [ -L "$NV_UPDATE_DEST" ]; then
-				rm -rf -- "$NV_UPDATE_ASIDE" 2>/dev/null || :
+				settle_aside
 			else
 				mv -- "$NV_UPDATE_ASIDE" "$NV_UPDATE_DEST" 2>/dev/null || :
 			fi
@@ -2369,7 +2407,7 @@ on_exit() {
 			rm -rf -- "$NV_CACHE_NV/nvim-build" "$NV_CACHE_NV/src" "$NV_CACHE_NV/verdandi-src" \
 				"$NV_CACHE_NV/verdandi-src-build" "$NV_CACHE_NV/from-source-node" \
 				"$NV_CACHE_NV/from-source-skia" 2>/dev/null || :
-			rm -f -- "$NV_CACHE_NV/from-source-RELEASE.$$" 2>/dev/null || :
+			if [ -n "$NV_SOURCE_RELEASE" ]; then rm -f -- "$NV_SOURCE_RELEASE" 2>/dev/null || :; fi
 		fi
 		# The sidecar build's own work directory (removed after success, kept with
 		# --keep-build). Set only by install_sidecar_for_rev/do_build_sidecar_into, which run under
@@ -2389,19 +2427,143 @@ on_exit() {
 	exit "$_oe_rc"
 }
 
+# own_tmp PATH STEM: OT=1 when PATH is a temporary file a killed run left of what it writes as STEM.tmp.PID: a
+# regular file of that name, with a process id there and nothing else.
+own_tmp() {
+	OT=0
+	if [ -L "$1" ] || [ ! -f "$1" ]; then return 0; fi
+	case ${1#"$2.tmp."} in '' | 0* | *[!0-9]*) ;; *) OT=1 ;; esac
+}
+
+# remove_own DIR FILES WHAT: takes Eitri's own files out of DIR, a directory of Eitri's a person may have put
+# something in. FILES are the paths under DIR this installer writes, space-separated. Each goes by its name,
+# with the temporary copies a killed run left of it, then every directory of those paths that is empty, DIR last.
+# Nothing else in DIR is looked at: rmdir alone decides that a directory is empty, so whatever else is there
+# stays, whatever its name. A link is never this installer's file, and nothing behind one is touched. WHAT is
+# said before the first removal; with '' nothing is said. RO=1 when something went; RO_BAD is a file that could
+# not be removed, '' when there is none. It never dies: on_exit runs it too.
+remove_own() {
+	RO=0
+	RO_BAD=
+	if [ "$OPT_DRY_RUN" = 1 ]; then
+		RO=1
+		say "$3"
+		say "would remove Eitri's own files from $1, and the directory unless something else is in it"
+		return 0
+	fi
+	for _ro_f in $2; do
+		# _ro_d becomes the directory the file is in, and _ro_f its name there.
+		_ro_d=$1
+		while :; do
+			if [ -L "$_ro_d" ]; then continue 2; fi
+			case $_ro_f in
+			*/*)
+				_ro_d=$_ro_d/${_ro_f%%/*}
+				_ro_f=${_ro_f#*/}
+				;;
+			*) break ;;
+			esac
+		done
+		# A temporary name has a dot before it, but for the AppArmor profile's (apparmor_note).
+		_ro_t=$_ro_d/.${_ro_f#.}
+		if [ "$1" = "$NV_DATA/eitri/apparmor" ]; then _ro_t=$_ro_d/$_ro_f; fi
+		for _ro_p in "$_ro_d/$_ro_f" "$_ro_t.tmp."*; do
+			if [ -L "$_ro_p" ] || [ ! -f "$_ro_p" ]; then continue; fi
+			if [ "$_ro_p" != "$_ro_d/$_ro_f" ]; then
+				own_tmp "$_ro_p" "$_ro_t"
+				if [ "$OT" != 1 ]; then continue; fi
+			fi
+			if [ "$RO" = 0 ] && [ -n "$3" ]; then say "$3"; fi
+			if rm -f -- "$_ro_p"; then RO=1; else RO_BAD=$_ro_p; fi
+		done
+		while [ "$_ro_d" != "$1" ]; do
+			rmdir -- "$_ro_d" 2>/dev/null || :
+			_ro_d=${_ro_d%/*}
+		done
+	done
+	if [ ! -L "$1" ] && rmdir -- "$1" 2>/dev/null; then
+		if [ "$RO" = 0 ] && [ -n "$3" ]; then say "$3"; fi
+		RO=1
+	elif [ -d "$1" ] && [ ! -L "$1" ] && [ -z "$RO_BAD" ] && [ -n "$3" ]; then
+		say "kept $1: something in it is not Eitri's"
+	fi
+}
+
+# own_program DIR: OPG=1 when DIR is what a stopped run can have left under one of the two names the program goes through
+# (eitri.new, eitri.old): a directory with nothing in it but what a release puts there, or a part of that. Anyone can
+# have a folder of either name, a backup say, so with anything else in it it is the user's, and so it is with a program that
+# cannot be run or a RELEASE that is not one: a copy cut off part-way has the program's mode already, and an empty RELEASE.
+# What is below a plugin's web/dist, which a build writes, is not read.
+own_program() {
+	OPG=0
+	if [ -L "$1" ] || [ ! -d "$1" ]; then return 0; fi
+	for _op_e in "$1"/* "$1"/.[!.]* "$1"/..?* "$1"/plugins/* "$1"/plugins/.[!.]* "$1"/plugins/..?* \
+		"$1"/plugins/*/* "$1"/plugins/*/.[!.]* "$1"/plugins/*/..?* \
+		"$1"/plugins/*/web/* "$1"/plugins/*/web/.[!.]* "$1"/plugins/*/web/..?*; do
+		if [ -L "$_op_e" ]; then return 0; fi
+		if [ ! -e "$_op_e" ]; then continue; fi
+		_op_n=${_op_e#"$1"/}
+		_op_dir=1
+		case $_op_n in
+		*[[:space:]]*) return 0 ;;
+		plugins/*/web/dist) ;;
+		plugins/*/web/*) return 0 ;;
+		plugins | plugins/*/web) ;;
+		plugins/*/eitri-plugin.toml) _op_dir=0 ;;
+		plugins/*/*) return 0 ;;
+		plugins/*) case " $NV_SHIPPED_PLUGINS " in *" ${_op_n#plugins/} "*) ;; *) return 0 ;; esac ;;
+		*)
+			_op_dir=0
+			case " $NV_BINARIES $NV_OLD_BINARIES eitri-setup RELEASE " in *" $_op_n "*) ;; *) return 0 ;; esac
+			;;
+		esac
+		if [ "$_op_dir" = 1 ] && [ ! -d "$_op_e" ]; then return 0; fi
+		if [ "$_op_dir" = 0 ] && [ ! -f "$_op_e" ]; then return 0; fi
+		case $_op_n in
+		plugins | plugins/*) ;;
+		RELEASE) if [ -s "$_op_e" ] && ! grep -q '^EITRI_VERSION=' "$_op_e"; then return 0; fi ;;
+		*) if [ ! -x "$_op_e" ]; then return 0; fi ;;
+		esac
+	done
+	OPG=1
+}
+
+# make_way PATH: PATH, one of those two names, is free for this run: a stopped run's leftover goes, and anything else is
+# the user's and is moved to a backup, as a foreign launcher is.
+make_way() {
+	if [ ! -e "$1" ] && [ ! -L "$1" ]; then return 0; fi
+	own_program "$1"
+	if [ "$OPG" = 1 ]; then
+		run rm -rf -- "$1"
+		return 0
+	fi
+	bak_name "$1"
+	warn "$1 is not what this installer leaves there, so it is moved to $BK rather than removed; delete it once you no longer need it"
+	run mv -- "$1" "$BK"
+}
+
 # recover_interrupted: a stale eitri.new goes; a missing eitri with a
 # eitri.old comes back; with both present, eitri.old goes -- otherwise the swap's
-# `mv eitri eitri.old` would move the tree inside it.
+# `mv eitri eitri.old` would move the tree inside it. Only what a stopped run left (own_program); a folder of the user's of
+# either name stays until its place is needed (make_way). A program in eitri.old with something else in it does not come back
+# either: under the program's own name an upgrade or an uninstall would remove it whole.
 recover_interrupted() {
-	if [ -e "$NV_LIB.new" ] || [ -L "$NV_LIB.new" ]; then
+	own_program "$NV_LIB.new"
+	if [ "$OPG" = 1 ] && [ -e "$NV_LIB.new" ]; then
 		say "removing $NV_LIB.new, left by an interrupted run"
 		run rm -rf -- "$NV_LIB.new"
 	fi
-	if [ ! -e "$NV_LIB" ] && [ ! -L "$NV_LIB" ] && [ -d "$NV_LIB.old" ]; then
-		say "restoring $NV_LIB from $NV_LIB.old, left by an interrupted upgrade"
-		run mv -- "$NV_LIB.old" "$NV_LIB"
+	own_program "$NV_LIB.old"
+	if [ ! -e "$NV_LIB" ] && [ ! -L "$NV_LIB" ] && [ -d "$NV_LIB.old" ] && [ ! -L "$NV_LIB.old" ] &&
+		[ -f "$NV_LIB.old/shell" ]; then
+		if [ "$OPG" = 1 ]; then
+			say "restoring $NV_LIB from $NV_LIB.old, left by an interrupted upgrade"
+			run mv -- "$NV_LIB.old" "$NV_LIB"
+		else
+			say "$NV_LIB.old was left alone: not everything in it is Eitri's, so it is not put back as $NV_LIB, and this run installs Eitri anew"
+		fi
 	fi
-	if { [ -e "$NV_LIB" ] || [ -L "$NV_LIB" ]; } && { [ -e "$NV_LIB.old" ] || [ -L "$NV_LIB.old" ]; }; then
+	if [ "$OPG" = 1 ] && { [ -e "$NV_LIB" ] || [ -L "$NV_LIB" ]; } && [ -e "$NV_LIB.old" ]; then
 		say "removing $NV_LIB.old, left by an interrupted upgrade"
 		run rm -rf -- "$NV_LIB.old"
 	fi
@@ -2672,6 +2834,16 @@ sidecar_place_protoc() {
 	done
 }
 
+# fresh_sidecar_workdir DIR: DIR, <cache>/eitri/sidecar-build/<rev>, new and empty. Where sidecar-build is a link
+# (to a disk with more room, say), what is already there under that name may be a directory of the user's.
+fresh_sidecar_workdir() {
+	if [ -L "$NV_CACHE_NV/sidecar-build" ] && { [ -e "$1" ] || [ -L "$1" ]; }; then
+		die "$NV_CACHE_NV/sidecar-build is a symlink, and $1 is already there: this installer removes nothing behind that link. If it is left over from an earlier build, remove it yourself and re-run"
+	fi
+	rm -rf -- "$1" || die "cannot remove the stale sidecar build directory $1"
+	mkdir -p -- "$1" || die "cannot create $1"
+}
+
 # install_sidecar_for_rev REV7 TOLERANT: the per-user path, used by both ensure_sidecar
 # (TOLERANT=1) and --sidecar-only (TOLERANT=0). NV_SIDECAR_WORKDIR is read by on_exit, which removes
 # it unless --keep-build.
@@ -2681,8 +2853,7 @@ install_sidecar_for_rev() {
 	_isr_tolerant=$2
 	_isr_dest=$NV_SIDECAR_ROOT/$_isr_rev7
 	_isr_workdir=$NV_CACHE_NV/sidecar-build/$_isr_rev7
-	rm -rf -- "$_isr_workdir" || die "cannot remove the stale sidecar build directory $_isr_workdir"
-	mkdir -p -- "$_isr_workdir" || die "cannot create $_isr_workdir"
+	fresh_sidecar_workdir "$_isr_workdir"
 	NV_SIDECAR_WORKDIR=$_isr_workdir
 	check_sidecar_build_space "$_isr_workdir"
 	# Print status before the slow build: Node download, npm ci's roughly 120 MB SDK, TypeScript
@@ -2696,11 +2867,16 @@ install_sidecar_for_rev() {
 	sidecar_build_core "$_isr_workdir" "$SDN_TARBALL" "$SDV_TARBALL"
 	mkdir -p -- "$_isr_dest" || die "cannot create $_isr_dest"
 	_isr_tmp=$_isr_dest/.verdandi-claude-sidecar.tmp.$$
+	temp_free "$_isr_tmp"
 	NV_SIDECAR_TMP=$_isr_tmp
 	cp -- "$SB_ARTIFACT" "$_isr_tmp" || die "cannot write $_isr_tmp"
 	chmod 0755 "$_isr_tmp" || die "cannot chmod $_isr_tmp"
 	mv -- "$_isr_tmp" "$_isr_dest/verdandi-claude-sidecar" || die "cannot move the built sidecar into $_isr_dest"
 	NV_SIDECAR_TMP=
+	# A link at one of these goes, as one at the binary just did; writing through it would change the file it leads to.
+	for _isr_f in LICENSE.md BUILD; do
+		if [ -L "$_isr_dest/$_isr_f" ]; then rm -f -- "$_isr_dest/$_isr_f" || die "cannot replace the symlink $_isr_dest/$_isr_f"; fi
+	done
 	if [ -f "$SB_SDK_LICENSE" ]; then cp -- "$SB_SDK_LICENSE" "$_isr_dest/LICENSE.md" || die "cannot write $_isr_dest/LICENSE.md"; fi
 	# BUILD is written last: sidecar_state only counts a rev present once both
 	# the binary and this file exist and agree. Its own VERDANDI_REV line names the rev actually
@@ -2856,6 +3032,18 @@ do_build_sidecar_into() {
 	fi
 	if [ ! -f "$OPT_NODE_TARBALL" ]; then die "--node $OPT_NODE_TARBALL: no such file"; fi
 	if [ ! -f "$OPT_VERDANDI_SOURCE_TARBALL" ]; then die "--verdandi-source $OPT_VERDANDI_SOURCE_TARBALL: no such file"; fi
+	# LICENSE.md is a name other projects use too: one there without the .rev an earlier build left is not this one's.
+	_bsi_lic=$OPT_BUILD_SIDECAR_INTO/LICENSE.md
+	if { [ -e "$_bsi_lic" ] || [ -L "$_bsi_lic" ]; } && [ ! -f "$OPT_BUILD_SIDECAR_INTO/verdandi-claude-sidecar.rev" ]; then
+		die "$_bsi_lic is already there, and the build would replace it: give --build-sidecar-into a directory of its own"
+	fi
+	# What is written in place, after an earlier build too: through a link it would replace the file the link leads to.
+	for _bsi_f in verdandi-claude-sidecar.rev LICENSE.md NODE-LICENSE; do
+		_bsi_f=$OPT_BUILD_SIDECAR_INTO/$_bsi_f
+		if [ -L "$_bsi_f" ]; then
+			die "$_bsi_f is a symlink, and the build would write through it: remove the link, or give --build-sidecar-into a directory of its own"
+		fi
+	done
 	node_arch
 	case $NV_NODE_ARCH in
 	x64) _bsi_node_sha=$REL_NODE_SHA256_LINUX_X64 ;;
@@ -2863,8 +3051,7 @@ do_build_sidecar_into() {
 	esac
 	acquire_lock
 	_bsi_workdir=$NV_CACHE_NV/sidecar-build/$REL_REV7
-	rm -rf -- "$_bsi_workdir" || die "cannot remove the stale sidecar build directory $_bsi_workdir"
-	mkdir -p -- "$_bsi_workdir" || die "cannot create $_bsi_workdir"
+	fresh_sidecar_workdir "$_bsi_workdir"
 	NV_SIDECAR_WORKDIR=$_bsi_workdir
 	check_sidecar_build_space "$_bsi_workdir"
 	# Copied into the work directory first, then
@@ -2895,6 +3082,7 @@ do_build_sidecar_into() {
 	sidecar_build_core "$_bsi_workdir" "$_bsi_node_copy" "$_bsi_verdandi_copy"
 	mkdir -p -- "$OPT_BUILD_SIDECAR_INTO" || die "cannot create $OPT_BUILD_SIDECAR_INTO"
 	_bsi_tmp=$OPT_BUILD_SIDECAR_INTO/.verdandi-claude-sidecar.tmp.$$
+	temp_free "$_bsi_tmp"
 	NV_SIDECAR_TMP=$_bsi_tmp
 	cp -- "$SB_ARTIFACT" "$_bsi_tmp" || die "cannot write $_bsi_tmp"
 	chmod 0755 "$_bsi_tmp" || die "cannot chmod $_bsi_tmp"
@@ -2946,12 +3134,12 @@ bundled_sidecar_present() {
 	NV_BUNDLED_BIN=$NV_SIDECAR_BIN
 }
 
-# version_name VALUE sets VN=1 when VALUE is a sidecar version and nothing else. grep reads lines, so a
-# value holding a newline would match by its first line.
+# version_name VALUE [ERE] sets VN=1 when VALUE is a sidecar version and nothing else, or matches ERE as a whole:
+# another form of name made from a version. grep reads lines, so a value holding a newline would match by its first line.
 version_name() {
 	VN=0
 	case $1 in *"$NV_NL"*) return 0 ;; esac
-	if printf '%s\n' "$1" | grep -Eqx "$NV_SIDECAR_VERSION_ERE"; then VN=1; fi
+	if printf '%s\n' "$1" | grep -Eqx "${2:-$NV_SIDECAR_VERSION_ERE}"; then VN=1; fi
 }
 
 # Read only an owned regular selection without other-write permission. A group-writable link
@@ -3017,6 +3205,7 @@ selected_replaceable() {
 # write_selected VERSION: select VERSION for new tabs, replacing `selected` in one rename.
 write_selected() {
 	selected_replaceable
+	temp_free "$NV_SIDECAR_ROOT/.selected.tmp.$$"
 	NV_SELECTED_TMP=$NV_SIDECAR_ROOT/.selected.tmp.$$
 	printf 'version=%s\n' "$1" >"$NV_SELECTED_TMP" || die "cannot write $NV_SELECTED_TMP"
 	chmod 600 "$NV_SELECTED_TMP" || die "cannot make $NV_SELECTED_TMP private"
@@ -3274,6 +3463,18 @@ sidecar_accept_release() {
 	sidecar_fact_is "$_sar" executables '["host_cli"]'
 }
 
+# update_replaceable: what stands at this release's place in updates/ is something this installer may replace: a
+# directory, or a link there. A file is the user's, and so is anything behind an updates/ or a sidecar directory
+# that is a link to somewhere else, which prune_updates leaves alone too.
+update_replaceable() {
+	_ur=$NV_SIDECAR_UPDATES/$SR_VERSION
+	if [ ! -e "$_ur" ] && [ ! -L "$_ur" ]; then return 0; fi
+	sidecar_root_ours
+	if [ "$SRO" != 1 ] || [ -L "$NV_SIDECAR_UPDATES" ] || { [ ! -L "$_ur" ] && [ ! -d "$_ur" ]; }; then
+		die "$_ur is already there, and it may not be Eitri's: it is not a directory, or it is behind a symlink this installer never made. It was not replaced; move it away yourself and re-run"
+	fi
+}
+
 # sidecar_install_update: the accepted artifact into updates/<version>/ and selected. BUILD goes in
 # last, and the directory lands by one rename, so no reader finds half of it; a name already there is
 # moved aside first, because mv onto a directory nests and exits 0. A run killed after the directory
@@ -3284,8 +3485,10 @@ sidecar_install_update() {
 		mkdir -p -- "$NV_SIDECAR_UPDATES" || die "cannot create $NV_SIDECAR_UPDATES"
 		NV_UPDATES_CREATED=1
 	fi
-	NV_UPDATE_TMP=$NV_SIDECAR_UPDATES/.$SR_VERSION.tmp.$$
-	mkdir -- "$NV_UPDATE_TMP" || die "cannot create $NV_UPDATE_TMP"
+	# on_exit empties NV_UPDATE_TMP, so it is set only once this run has made that directory.
+	_siu_tmp=$NV_SIDECAR_UPDATES/.$SR_VERSION.tmp.$$
+	mkdir -- "$_siu_tmp" || die "cannot create $_siu_tmp"
+	NV_UPDATE_TMP=$_siu_tmp
 	cp -- "$SB_ARTIFACT" "$NV_UPDATE_TMP/verdandi-claude-sidecar" || die "cannot write $NV_UPDATE_TMP/verdandi-claude-sidecar"
 	chmod 0755 "$NV_UPDATE_TMP/verdandi-claude-sidecar" || die "cannot chmod $NV_UPDATE_TMP/verdandi-claude-sidecar"
 	if [ -f "$SB_SDK_LICENSE" ]; then cp -- "$SB_SDK_LICENSE" "$NV_UPDATE_TMP/LICENSE.md" || die "cannot write $NV_UPDATE_TMP/LICENSE.md"; fi
@@ -3295,13 +3498,15 @@ sidecar_install_update() {
 		die "cannot write $NV_UPDATE_TMP/BUILD"
 	NV_UPDATE_DEST=$NV_SIDECAR_UPDATES/$SR_VERSION
 	if [ -e "$NV_UPDATE_DEST" ] || [ -L "$NV_UPDATE_DEST" ]; then
+		update_replaceable
+		temp_free "$NV_UPDATE_TMP.aside"
 		NV_UPDATE_ASIDE=$NV_UPDATE_TMP.aside
 		mv -- "$NV_UPDATE_DEST" "$NV_UPDATE_ASIDE" || die "cannot move $NV_UPDATE_DEST aside"
 	fi
 	mv -- "$NV_UPDATE_TMP" "$NV_UPDATE_DEST" || die "cannot move the new sidecar to $NV_UPDATE_DEST"
 	NV_UPDATE_TMP=
 	if [ -n "$NV_UPDATE_ASIDE" ]; then
-		rm -rf -- "$NV_UPDATE_ASIDE" || die "cannot remove $NV_UPDATE_ASIDE"
+		settle_aside
 		NV_UPDATE_ASIDE=
 	fi
 	read_selected
@@ -3310,9 +3515,27 @@ sidecar_install_update() {
 	prune_updates "$SR_VERSION" "$_siu_previous"
 }
 
-# prune_updates SELECTED PREVIOUS: updates/ keeps those two. A real directory named exactly like a
-# version goes, as do the temporary names a killed run left; a link or any other name is not this
-# installer's. Runs under the lock, so no temporary name belongs to a live run. A sidecar pruned under
+# settle_aside: what a new update took the place of. Eitri's own files in it go; anything else goes back to where
+# it was, beside the new files, and what the new directory has already stays aside and is named.
+settle_aside() {
+	if [ -L "$NV_UPDATE_ASIDE" ]; then
+		rm -f -- "$NV_UPDATE_ASIDE" || warn "could not remove $NV_UPDATE_ASIDE"
+		return 0
+	fi
+	remove_own "$NV_UPDATE_ASIDE" "$NV_SIDECAR_FILES" ''
+	for _sa_e in "$NV_UPDATE_ASIDE"/* "$NV_UPDATE_ASIDE"/.[!.]* "$NV_UPDATE_ASIDE"/..?*; do
+		if [ ! -e "$_sa_e" ] && [ ! -L "$_sa_e" ]; then continue; fi
+		_sa_n=$NV_UPDATE_DEST/${_sa_e##*/}
+		if [ -e "$_sa_n" ] || [ -L "$_sa_n" ]; then continue; fi
+		mv -- "$_sa_e" "$_sa_n" || :
+	done
+	rmdir -- "$NV_UPDATE_ASIDE" 2>/dev/null || :
+	if [ -d "$NV_UPDATE_ASIDE" ]; then warn "$NV_UPDATE_ASIDE was kept: it holds what was in $NV_UPDATE_DEST and could not go back there"; fi
+}
+
+# prune_updates SELECTED PREVIOUS: updates/ keeps those two. Eitri's own files go from a real directory
+# named exactly like a version, and from the temporary names a killed run left; a link at a version or any other
+# name is not this installer's. Runs under the lock, so no temporary name belongs to a live run. A sidecar pruned under
 # a running tab stays mapped, and a spawn that read `selected` just before finds no file and takes the
 # bundled one.
 prune_updates() {
@@ -3322,16 +3545,23 @@ prune_updates() {
 		warn "$NV_SIDECAR_UPDATES is a symlink, so nothing behind it was removed: this installer never made that link"
 		return 0
 	fi
-	for _pu_d in "$NV_SIDECAR_UPDATES"/*; do
-		if [ ! -d "$_pu_d" ] || [ -L "$_pu_d" ]; then continue; fi
+	for _pu_d in "$NV_SIDECAR_UPDATES"/* "$NV_SIDECAR_UPDATES"/.*.tmp.*; do
 		_pu_n=${_pu_d##*/}
-		version_name "$_pu_n"
+		version_name "$_pu_n" "$NV_UPDATE_DIR_ERE"
 		if [ "$VN" != 1 ] || [ "$_pu_n" = "$1" ] || [ "$_pu_n" = "$2" ]; then continue; fi
-		if ! rm -rf -- "$_pu_d"; then warn "could not remove $_pu_d"; fi
+		if [ -L "$_pu_d" ]; then
+			# A link a killed run had set aside goes as a link.
+			case $_pu_n in *.tmp.*.aside) rm -f -- "$_pu_d" || warn "could not remove $_pu_d" ;; esac
+			continue
+		fi
+		if [ ! -d "$_pu_d" ]; then continue; fi
+		remove_own "$_pu_d" "$NV_SIDECAR_FILES" "removing the old sidecar update $_pu_d"
+		if [ -n "$RO_BAD" ]; then warn "could not remove $RO_BAD"; fi
 	done
-	for _pu_d in "$NV_SIDECAR_UPDATES"/.*.tmp.* "$NV_SIDECAR_ROOT"/.selected.tmp.*; do
-		if [ ! -e "$_pu_d" ] && [ ! -L "$_pu_d" ]; then continue; fi
-		if ! rm -rf -- "$_pu_d"; then warn "could not remove $_pu_d"; fi
+	for _pu_d in "$NV_SIDECAR_ROOT"/.selected.tmp.*; do
+		own_tmp "$_pu_d" "$NV_SIDECAR_ROOT/.selected"
+		if [ "$OT" != 1 ]; then continue; fi
+		if ! rm -f -- "$_pu_d"; then warn "could not remove $_pu_d"; fi
 	done
 }
 
@@ -3353,6 +3583,7 @@ do_sidecar_update() {
 		return 0
 	fi
 	if [ "$SD_OK" != 1 ]; then die "$SD_WHY"; fi
+	update_replaceable
 
 	# From here on every file comes from the release's own tag, so `latest` moving cannot mix two.
 	NV_REL_URL=$NV_BASE/releases/download/claude-sidecar-v$SR_VERSION
@@ -3918,6 +4149,8 @@ synthesize_release_from_checkout() {
 	fi
 	mkdir -p -- "$NV_CACHE_NV" || die "cannot create $NV_CACHE_NV"
 	_src_release=$NV_CACHE_NV/from-source-RELEASE.$$
+	temp_free "$_src_release"
+	NV_SOURCE_RELEASE=$_src_release
 	{
 		printf 'EITRI_VERSION=%s\n' "$NV_VERSION"
 		printf 'EITRI_COMMIT=%s\n' "$_src_head"
@@ -4115,7 +4348,9 @@ from_source_stage() {
 		die "the RELEASE for this build says $REL_VERSION, not $NV_VERSION: refusing. Report it at $NV_ISSUES"
 	fi
 	NV_NEW_REV7=$REL_REV7
+	if [ ! -d "$NV_LIBROOT" ]; then NV_LIBROOT_CREATED=1; fi
 	mkdir -p -- "$NV_LIBROOT" || die "cannot create $NV_LIBROOT"
+	make_way "$NV_LIB.new"
 	NV_NEW_CREATED=1
 	cp -R -- "$_fss_top/lib/eitri" "$NV_LIB.new" || die "cannot copy the new install to $NV_LIB.new (is the disk full?)"
 }
@@ -4266,10 +4501,16 @@ apparmor_note() {
 		return 0
 	fi
 	_an_text=$(apparmor_render "$AA_NAME" "$_an_exe")
-	if ! mkdir -p -- "$NV_DATA/eitri/apparmor" ||
+	# Eitri is in place by now, so a temporary name that is taken (temp_free) ends only this step.
+	_an_free=1
+	if [ -e "$AA_SRC.tmp.$$" ] || [ -L "$AA_SRC.tmp.$$" ]; then
+		_an_free=0
+		warn "$AA_SRC.tmp.$$ is already there, and it was left alone"
+	fi
+	if [ "$_an_free" = 0 ] || ! mkdir -p -- "$NV_DATA/eitri/apparmor" ||
 		! printf '%s\n' "$_an_text" >"$AA_SRC.tmp.$$" ||
 		! mv -- "$AA_SRC.tmp.$$" "$AA_SRC"; then
-		rm -f -- "$AA_SRC.tmp.$$"
+		if [ "$_an_free" = 1 ]; then rm -f -- "$AA_SRC.tmp.$$"; fi
 		warn "$_an_why, and it could not be written to $AA_SRC (see the message above): Eitri writes it itself and shows the steps in the agent panel's place"
 		return 0
 	fi
@@ -4567,7 +4808,9 @@ unpack_new() {
 		die "$NV_TARBALL_NAME's RELEASE says $REL_VERSION, not $NV_VERSION: refusing. Report it at $NV_ISSUES"
 	fi
 	NV_NEW_REV7=$REL_REV7
+	if [ ! -d "$NV_LIBROOT" ]; then NV_LIBROOT_CREATED=1; fi
 	mkdir -p -- "$NV_LIBROOT" || die "cannot create $NV_LIBROOT"
+	make_way "$NV_LIB.new"
 	NV_NEW_CREATED=1
 	cp -R -- "$_un_top/lib/eitri" "$NV_LIB.new" || die "cannot copy the new install to $NV_LIB.new (is the disk full?)"
 	for _un_f in $NV_OLD_BINARIES; do
@@ -4575,13 +4818,19 @@ unpack_new() {
 	done
 }
 
-# swap_in: the swap of the new install into place.
+# swap_in: the swap of the new install into place. What it moves to eitri.old itself is the program, and goes whole.
 swap_in() {
-	if [ -e "$NV_LIB.old" ] || [ -L "$NV_LIB.old" ]; then run rm -rf -- "$NV_LIB.old"; fi
-	if [ -e "$NV_LIB" ] || [ -L "$NV_LIB" ]; then run mv -- "$NV_LIB" "$NV_LIB.old"; fi
+	if [ -e "$NV_LIB" ] || [ -L "$NV_LIB" ]; then
+		make_way "$NV_LIB.old"
+		NV_OLD_MOVED=1
+		run mv -- "$NV_LIB" "$NV_LIB.old"
+	fi
 	run mv -- "$NV_LIB.new" "$NV_LIB"
 	NV_NEW_CREATED=0
-	if [ -e "$NV_LIB.old" ] || [ -L "$NV_LIB.old" ]; then run rm -rf -- "$NV_LIB.old"; fi
+	if [ "$NV_OLD_MOVED" = 1 ]; then
+		run rm -rf -- "$NV_LIB.old"
+		NV_OLD_MOVED=0
+	fi
 }
 
 # desktop_exec_quote PATH: PATH as one quoted Exec argument, by the Desktop Entry Specification's
@@ -4732,17 +4981,21 @@ refresh_desktop_database() {
 # tidy_icon_dirs: after --uninstall removed the icon files, the empty directories it emptied go (rmdir
 # only ever removes an empty one), and so does the cache gtk-update-icon-cache wrote -- when nothing
 # else is left in hicolor, which is then removed too. When another application's icons are there, the
-# cache is rebuilt for them instead.
+# cache is rebuilt for them instead. None of that is Eitri's alone, so it is done only where hicolor really is inside
+# $HOME, and never through a link in it or for a cache that is one.
 tidy_icon_dirs() {
 	_ti_h=$NV_DATA/icons/hicolor
 	if [ -L "$_ti_h" ] || [ ! -d "$_ti_h" ]; then return 0; fi
+	really_in_home "$_ti_h"
+	if [ "$RIH" != 1 ]; then return 0; fi
 	for _ti_a in "$_ti_h"/*/apps; do
-		if [ -d "$_ti_a" ]; then
+		if [ -d "$_ti_a" ] && [ ! -L "${_ti_a%/apps}" ]; then
 			rmdir -- "$_ti_a" 2>/dev/null || :
 			rmdir -- "${_ti_a%/apps}" 2>/dev/null || :
 		fi
 	done
-	_ti_left=$(ls -A -- "$_ti_h" 2>/dev/null) || _ti_left=
+	if [ -L "$_ti_h/icon-theme.cache" ]; then return 0; fi
+	_ti_left=$(QUOTING_STYLE=literal ls -A -- "$_ti_h" 2>/dev/null) || _ti_left=
 	case $_ti_left in
 	icon-theme.cache)
 		rm -f -- "$_ti_h/icon-theme.cache" || :
@@ -4769,12 +5022,96 @@ desktop_exec_line() {
 	esac
 }
 
+# shipped PATH NAME: SH=1 when PATH is a file with exactly what this installer writes as NAME, one of NV_DESKTOP or
+# NV_ICON_FILES (NV_SHIPPED_SUMS). A link, an edited copy, and a file of the user's own of that name are theirs. An entry's
+# sum is taken with its Exec= line cut to Exec=, so a line that already says only that is made to count as an edit.
+shipped() {
+	SH=0
+	if [ -L "$1" ] || [ ! -f "$1" ] || [ ! -r "$1" ]; then return 0; fi
+	case $2 in
+	*.desktop)
+		# awk would end a last line that was left without its end, which is an edit too.
+		_sh_end=$(tail -c 1 <"$1")
+		if [ -n "$_sh_end" ]; then return 0; fi
+		_sh_exec=$(desktop_exec_line "$(desktop_exec_quote "$NV_BINDIR/eitri")" "$2")
+		_sh_sum=$(NV_EXEC=$_sh_exec awk '$0 == "Exec=" { print "edited"; next } $0 == ENVIRON["NV_EXEC"] { print "Exec="; next } { print }' "$1" | stdin_sha256)
+		;;
+	*) _sh_sum=$(file_sha256 "$1") ;;
+	esac
+	case $NV_NL$NV_SHIPPED_SUMS$NV_NL in *"$NV_NL$2=$_sh_sum$NV_NL"*) SH=1 ;; esac
+}
+
+# bak_name PATH sets BK to a name beside PATH that nothing has, for what is moved out of this installer's way.
+bak_name() {
+	BK=$1.bak-$(date +%Y%m%d-%H%M%S)
+	while [ -e "$BK" ] || [ -L "$BK" ]; do BK=$BK-$$; done
+}
+
+# keep_theirs PATH NAME: before NAME is put at PATH, moves what is there to a backup, unless it is what this installer
+# writes or the same as the staged file. A link is the user's whatever it leads to.
+keep_theirs() {
+	if [ ! -e "$1" ] && [ ! -L "$1" ]; then return 0; fi
+	shipped "$1" "$2"
+	if [ "$SH" = 1 ]; then return 0; fi
+	_kt_new=${1%/*}/.${1##*/}.tmp.$$
+	if [ ! -L "$1" ] && [ -f "$1" ] && [ -r "$1" ] && [ -f "$_kt_new" ]; then
+		_kt_sum=$(file_sha256 "$1")
+		_kt_want=$(file_sha256 "$_kt_new")
+		if [ "$_kt_sum" = "$_kt_want" ]; then return 0; fi
+	fi
+	bak_name "$1"
+	warn "$1 is not as this installer writes it, so it is moved to $BK rather than overwritten; delete it once you no longer need it"
+	run mv -- "$1" "$BK"
+}
+
 # The plugin's directory, $NV_DATA/eitri/eitri.nvim, is written (and removed) only when it is not a
 # symlink: a link there is the user's own checkout of the plugin (a plugin manager's `dir =`, a
 # development tree), and writing through it would change their files. It is left alone, and named.
-# The GNOME Shell extension's directory, $NV_DATA/gnome-shell/extensions/$NV_EXT_ID, follows the same
+# A folder inside it that is one is the user's too (plugin_targets), at any depth: nothing behind it is written.
+# The GNOME Shell extension's directory, $NV_DATA/gnome-shell/extensions/$NV_EXT_ID, follows the first
 # rule: a symlink there is the user's own checkout of the extension and is not written, removed or
 # counted by install_complete.
+#
+# plugin_targets: PT_FILES is NV_PLUGIN_FILES without the files behind a linked folder of that directory, and PT_LINKS
+# those folders, each once, as paths under it.
+plugin_targets() {
+	PT_FILES=
+	PT_LINKS=
+	for _pt_f in $NV_PLUGIN_FILES; do
+		_pt_d=
+		_pt_rest=$_pt_f
+		_pt_link=
+		while [ -z "$_pt_link" ]; do
+			case $_pt_rest in */*) ;; *) break ;; esac
+			_pt_d=$_pt_d${_pt_d:+/}${_pt_rest%%/*}
+			_pt_rest=${_pt_rest#*/}
+			if [ -L "$NV_DATA/eitri/eitri.nvim/$_pt_d" ]; then _pt_link=$_pt_d; fi
+		done
+		if [ -z "$_pt_link" ]; then
+			PT_FILES="$PT_FILES $_pt_f"
+			continue
+		fi
+		case " $PT_LINKS " in
+		*" $_pt_link "*) ;;
+		*) PT_LINKS="$PT_LINKS $_pt_link" ;;
+		esac
+	done
+}
+
+# temp_free PATH: PATH, a temporary name of this run, has nothing at it yet. Written through a link the file it leads to would
+# change, and whatever is there is not this run's to replace or to remove on its way out: called before the name is noted.
+temp_free() {
+	if [ -e "$1" ] || [ -L "$1" ]; then die "$1 is already there, where this run would write a temporary file: it was left alone. Re-run (another run uses another name), or move it away"; fi
+}
+
+# stage PATH sets ST to the temporary name PATH is written under, .NAME.tmp.PID beside it, and notes it: on_exit
+# removes the names noted here and no other, so no file this run did not write goes with them.
+stage() {
+	ST=${1%/*}/.${1##*/}.tmp.$$
+	temp_free "$ST"
+	NV_STAGED=$NV_STAGED$ST$NV_NL
+}
+
 # stage_files writes the launcher, desktop entries with escaped Exec, nvim plugin, icons and
 # licences to temporary names in their destination directories. Do this before swapping:
 # an unwritable destination must preserve the old install and its rollback copy instead of
@@ -4786,11 +5123,13 @@ stage_files() {
 	_sf_lic=$NV_DATA/licenses/eitri
 	_sf_exec=$(desktop_exec_quote "$NV_BINDIR/eitri")
 	run mkdir -p -- "$NV_BINDIR" "$_sf_apps" "$_sf_lic"
+	plugin_targets
 	if [ "$OPT_DRY_RUN" = 1 ]; then
 		say "would write the launcher $NV_BINDIR/eitri (from the tarball's bin/eitri, with the line '$NV_LAUNCHER_MARKER')"
 		for _sf_f in $NV_DESKTOP; do say "would write $_sf_apps/$_sf_f with $(desktop_exec_line "$_sf_exec" "$_sf_f")"; done
 		if [ ! -L "$NV_DATA/eitri/eitri.nvim" ]; then
-			for _sf_f in $NV_PLUGIN_FILES; do say "would write $NV_DATA/eitri/eitri.nvim/$_sf_f"; done
+			for _sf_f in $PT_FILES; do say "would write $NV_DATA/eitri/eitri.nvim/$_sf_f"; done
+			for _sf_f in $PT_LINKS; do say "would leave $NV_DATA/eitri/eitri.nvim/$_sf_f alone: it is a symlink"; done
 		else
 			say "would leave $NV_DATA/eitri/eitri.nvim alone: it is a symlink"
 		fi
@@ -4804,6 +5143,7 @@ stage_files() {
 		return 0
 	fi
 	_sf_keep='nothing installed was changed: make it writable and re-run'
+	stage "$NV_BINDIR/eitri"
 	cat -- "$NV_STAGE_TOP/bin/eitri" >"$NV_TMP_LAUNCHER" || die "cannot write $NV_TMP_LAUNCHER; $_sf_keep"
 	if ! grep -Fqx -- "$NV_LAUNCHER_MARKER" "$NV_TMP_LAUNCHER"; then
 		# Appended, not inserted: the launcher's --help prints its own doc-comment lines near the
@@ -4812,18 +5152,22 @@ stage_files() {
 	fi
 	chmod 0755 "$NV_TMP_LAUNCHER" || die "cannot chmod $NV_TMP_LAUNCHER; $_sf_keep"
 	for _sf_f in $NV_DESKTOP; do
+		stage "$_sf_apps/$_sf_f"
 		_sf_line=$(desktop_exec_line "$_sf_exec" "$_sf_f")
 		NV_EXEC=$_sf_line awk '
 			/^Exec=/ { print ENVIRON["NV_EXEC"]; next }
 			/^TryExec=/ { next }
-			{ print }' "$NV_STAGE_TOP/share/applications/$_sf_f" >"$_sf_apps/.$_sf_f.tmp.$$" ||
-			die "cannot write $_sf_apps/.$_sf_f.tmp.$$; $_sf_keep"
+			{ print }' "$NV_STAGE_TOP/share/applications/$_sf_f" >"$ST" ||
+			die "cannot write $ST; $_sf_keep"
 	done
 	if [ ! -L "$NV_DATA/eitri/eitri.nvim" ]; then
-		for _sf_f in $NV_PLUGIN_FILES; do
+		for _sf_f in $PT_FILES; do
 			mkdir -p -- "$NV_DATA/eitri/eitri.nvim/${_sf_f%/*}" || die "cannot create $NV_DATA/eitri/eitri.nvim/${_sf_f%/*}; $_sf_keep"
-			cp -- "$NV_STAGE_TOP/share/eitri/eitri.nvim/$_sf_f" "$NV_DATA/eitri/eitri.nvim/${_sf_f%/*}/.${_sf_f##*/}.tmp.$$" ||
-				die "cannot write $NV_DATA/eitri/eitri.nvim/${_sf_f%/*}/.${_sf_f##*/}.tmp.$$; $_sf_keep"
+			stage "$NV_DATA/eitri/eitri.nvim/$_sf_f"
+			cp -- "$NV_STAGE_TOP/share/eitri/eitri.nvim/$_sf_f" "$ST" || die "cannot write $ST; $_sf_keep"
+		done
+		for _sf_f in $PT_LINKS; do
+			warn "$NV_DATA/eitri/eitri.nvim/$_sf_f is a symlink, so that folder of the plugin was not updated: it is yours, and it is left as it is"
 		done
 	else
 		warn "$NV_DATA/eitri/eitri.nvim is a symlink, so the plugin was not installed over it: it is yours, and it is left as it is"
@@ -4831,21 +5175,21 @@ stage_files() {
 	if [ ! -L "$NV_DATA/gnome-shell/extensions/$NV_EXT_ID" ]; then
 		mkdir -p -- "$NV_DATA/gnome-shell/extensions/$NV_EXT_ID" || die "cannot create $NV_DATA/gnome-shell/extensions/$NV_EXT_ID; $_sf_keep"
 		for _sf_f in $NV_EXT_FILES; do
-			cp -- "$NV_STAGE_TOP/share/gnome-shell/extensions/$NV_EXT_ID/$_sf_f" "$NV_DATA/gnome-shell/extensions/$NV_EXT_ID/.$_sf_f.tmp.$$" ||
-				die "cannot write $NV_DATA/gnome-shell/extensions/$NV_EXT_ID/.$_sf_f.tmp.$$; $_sf_keep"
+			stage "$NV_DATA/gnome-shell/extensions/$NV_EXT_ID/$_sf_f"
+			cp -- "$NV_STAGE_TOP/share/gnome-shell/extensions/$NV_EXT_ID/$_sf_f" "$ST" || die "cannot write $ST; $_sf_keep"
 		done
 	else
 		warn "$NV_DATA/gnome-shell/extensions/$NV_EXT_ID is a symlink, so the GNOME Shell extension was not installed over it: it is yours, and it is left as it is"
 	fi
 	NV_STAGED_LICENCES=$(licence_files)
 	for _sf_f in $NV_STAGED_LICENCES; do
-		cp -- "$NV_STAGE_TOP/share/licenses/eitri/$_sf_f" "$_sf_lic/.$_sf_f.tmp.$$" ||
-			die "cannot write $_sf_lic/.$_sf_f.tmp.$$; $_sf_keep"
+		stage "$_sf_lic/$_sf_f"
+		cp -- "$NV_STAGE_TOP/share/licenses/eitri/$_sf_f" "$ST" || die "cannot write $ST; $_sf_keep"
 	done
 	for _sf_f in $NV_ICON_FILES; do
 		mkdir -p -- "$NV_DATA/icons/${_sf_f%/*}" || die "cannot create $NV_DATA/icons/${_sf_f%/*}; $_sf_keep"
-		cp -- "$NV_STAGE_TOP/share/icons/$_sf_f" "$NV_DATA/icons/${_sf_f%/*}/.${_sf_f##*/}.tmp.$$" ||
-			die "cannot write $NV_DATA/icons/${_sf_f%/*}/.${_sf_f##*/}.tmp.$$; $_sf_keep"
+		stage "$NV_DATA/icons/$_sf_f"
+		cp -- "$NV_STAGE_TOP/share/icons/$_sf_f" "$ST" || die "cannot write $ST; $_sf_keep"
 	done
 }
 
@@ -4862,12 +5206,13 @@ commit_files() {
 			if [ "$_cf_l2" = "$NV_OLD_LAUNCHER_LINE2" ]; then _cf_ours=1; fi
 		fi
 		if [ "$_cf_ours" = 0 ]; then
-			_cf_bak=$NV_BINDIR/eitri.bak-$(date +%Y%m%d-%H%M%S)
-			if [ -e "$_cf_bak" ] || [ -L "$_cf_bak" ]; then _cf_bak=$_cf_bak-$$; fi
-			warn "$_cf_dst was not installed by this installer, so it is moved to $_cf_bak rather than overwritten; delete it once you no longer need it"
-			run mv -- "$_cf_dst" "$_cf_bak"
+			bak_name "$_cf_dst"
+			warn "$_cf_dst was not installed by this installer, so it is moved to $BK rather than overwritten; delete it once you no longer need it"
+			run mv -- "$_cf_dst" "$BK"
 		fi
 	fi
+	for _cf_f in $NV_DESKTOP; do keep_theirs "$NV_DATA/applications/$_cf_f" "$_cf_f"; done
+	for _cf_f in $NV_ICON_FILES; do keep_theirs "$NV_DATA/icons/$_cf_f" "$_cf_f"; done
 	if [ "$OPT_DRY_RUN" = 1 ]; then
 		remove_old_desktop
 		refresh_icon_cache
@@ -4883,7 +5228,7 @@ commit_files() {
 			die "cannot write $NV_DATA/applications/$_cf_f; $_cf_fin"
 	done
 	if [ ! -L "$NV_DATA/eitri/eitri.nvim" ]; then
-		for _cf_f in $NV_PLUGIN_FILES; do
+		for _cf_f in $PT_FILES; do
 			mv -- "$NV_DATA/eitri/eitri.nvim/${_cf_f%/*}/.${_cf_f##*/}.tmp.$$" "$NV_DATA/eitri/eitri.nvim/$_cf_f" ||
 				die "cannot write $NV_DATA/eitri/eitri.nvim/$_cf_f; $_cf_fin"
 		done
@@ -4909,9 +5254,9 @@ commit_files() {
 	# Write the version stamp last. An interrupt or failed mv leaves it absent or naming an
 	# older version, so install_complete sees unfinished work even if every individual file
 	# exists from a complete install of a different version.
-	printf '%s\n' "$NV_VERSION" >"$NV_DATA/licenses/eitri/.installed-version.tmp.$$" ||
-		die "cannot write $NV_DATA/licenses/eitri/.installed-version.tmp.$$; $_cf_fin"
-	mv -- "$NV_DATA/licenses/eitri/.installed-version.tmp.$$" "$NV_DATA/licenses/eitri/.installed-version" ||
+	stage "$NV_DATA/licenses/eitri/installed-version"
+	printf '%s\n' "$NV_VERSION" >"$ST" || die "cannot write $ST; $_cf_fin"
+	mv -- "$ST" "$NV_DATA/licenses/eitri/.installed-version" ||
 		die "cannot write $NV_DATA/licenses/eitri/.installed-version; $_cf_fin"
 }
 
@@ -4928,7 +5273,8 @@ install_complete() {
 		if [ ! -f "$NV_DATA/applications/$_ic_f" ]; then return 0; fi
 	done
 	if [ ! -L "$NV_DATA/eitri/eitri.nvim" ]; then
-		for _ic_f in $NV_PLUGIN_FILES; do
+		plugin_targets
+		for _ic_f in $PT_FILES; do
 			if [ ! -f "$NV_DATA/eitri/eitri.nvim/$_ic_f" ]; then return 0; fi
 		done
 	fi
@@ -4948,19 +5294,19 @@ install_complete() {
 	NV_COMPLETE=1
 }
 
-# sidecar_root_ours sets SRO=1 when the sidecar root resolves to a directory named sidecar, as
-# do_uninstall checks the eitri data root; otherwise it warns and sets SRO=0. A user-created link
+# sidecar_root_ours sets SRO=1 when the data root resolves to a directory named eitri and the sidecar root to one
+# named sidecar, as do_uninstall checks both; otherwise it warns and sets SRO=0. A user-created link
 # elsewhere could contain unrelated directories named like a rev or a version, and treating those
 # names as ours would remove the user's files.
 sidecar_root_ours() {
-	_sro_real=$(cd -P -- "$NV_SIDECAR_ROOT" 2>/dev/null && pwd -P) || _sro_real=
-	case $_sro_real in
-	*/sidecar) SRO=1 ;;
-	*)
+	SRO=1
+	for _sro_d in "$NV_DATA/eitri" "$NV_SIDECAR_ROOT"; do
+		_sro_real=$(cd -P -- "$_sro_d" 2>/dev/null && pwd -P) || _sro_real=
+		case $_sro_real in */"${_sro_d##*/}") continue ;; esac
 		SRO=0
-		warn "$NV_SIDECAR_ROOT leads to ${_sro_real:-a directory that cannot be entered}, not to a directory named sidecar, so nothing behind it was removed: this installer never made that link. Remove what Eitri put there yourself if you no longer need it"
-		;;
-	esac
+		warn "$_sro_d leads to ${_sro_real:-a directory that cannot be entered}, not to a directory named ${_sro_d##*/}, so nothing behind it was removed: this installer never made that link. Remove what Eitri put there yourself if you no longer need it"
+		return 0
+	done
 }
 
 # prune_sidecars: a sidecar <rev7> directory goes only when no installed RELEASE
@@ -4981,11 +5327,12 @@ prune_sidecars() {
 		if [ "$_pr_n" = "$NV_NEW_REV7" ] || [ "$_pr_n" = "$NV_OLD_REV7" ] || [ "$_pr_n" = "$NV_SYS_REV7" ]; then continue; fi
 		if [ -z "$NV_NEW_REV7" ]; then
 			# Only a dry run that could not read the new RELEASE gets here (dry_run_new_rev).
-			say "removing the sidecar for verdandi $_pr_n, unless the new release uses it (this dry run could not tell)"
+			_pr_say="removing the sidecar for verdandi $_pr_n, unless the new release uses it (this dry run could not tell)"
 		else
-			say "removing the sidecar for verdandi $_pr_n: no installed Eitri uses it"
+			_pr_say="removing the sidecar for verdandi $_pr_n: no installed Eitri uses it"
 		fi
-		run rm -rf -- "$_pr_d"
+		remove_own "$_pr_d" "$NV_SIDECAR_FILES" "$_pr_say"
+		if [ -n "$RO_BAD" ]; then die "cannot remove $RO_BAD (see the message above). Nothing after it was done; re-run to finish"; fi
 	done
 }
 
@@ -5134,6 +5481,16 @@ under_home() {
 	printf '%s\n' "$_uh"
 }
 
+# really_in_home DIR: RIH=1 when DIR is a directory inside $HOME once every link is followed. under_home compares
+# names, and a link inside $HOME (a ~/.local/share on another disk) can lead out of it. Eitri's own files are removed
+# through such a link; what other programs share is left alone there.
+really_in_home() {
+	RIH=0
+	_rih_home=$(cd -P -- "$NV_HOME" 2>/dev/null && pwd -P) || return 0
+	_rih_d=$(cd -P -- "$1" 2>/dev/null && pwd -P) || return 0
+	case $_rih_d in "$_rih_home"/?*) RIH=1 ;; esac
+}
+
 do_uninstall() {
 	# The settings directory is a removal target under --purge and named in every uninstall's
 	# messages, so a newline in it is refused here as xdg_dir refuses one in the other XDG variables.
@@ -5148,7 +5505,17 @@ do_uninstall() {
 	_du_ext_note=
 	# Keep uninstall targets as separate positional parameters. Joining then splitting could
 	# turn a newline in an XDG value into an unrelated directory to remove; xdg_dir also refuses it.
-	set -- "$NV_LIB" "$NV_LIB.new" "$NV_LIB.old"
+	set -- "$NV_LIB"
+	# The two names the program goes through, when a stopped run left them; a folder of the user's there stays, and is named.
+	for _du_p in "$NV_LIB.new" "$NV_LIB.old"; do
+		if [ ! -e "$_du_p" ] && [ ! -L "$_du_p" ]; then continue; fi
+		own_program "$_du_p"
+		if [ "$OPG" = 1 ]; then
+			set -- "$@" "$_du_p"
+		else
+			say "$_du_p was left alone: it is not what this installer leaves there, so it is yours; remove it yourself if you do not need it"
+		fi
+	done
 	if [ -L "$NV_BINDIR/eitri" ] || [ -e "$NV_BINDIR/eitri" ]; then
 		if [ ! -L "$NV_BINDIR/eitri" ] && [ -f "$NV_BINDIR/eitri" ] && grep -Fqx -- "$NV_LAUNCHER_MARKER" "$NV_BINDIR/eitri"; then
 			set -- "$@" "$NV_BINDIR/eitri"
@@ -5156,7 +5523,19 @@ do_uninstall() {
 			_du_launcher_note="$NV_BINDIR/eitri was left alone: it was not installed by this installer (no '$NV_LAUNCHER_MARKER' line)"
 		fi
 	fi
-	for _du_f in $NV_DESKTOP; do set -- "$@" "$NV_DATA/applications/$_du_f"; done
+	# The desktop entries and the icons: exactly the files install writes, by path -- never a pattern, which would also take
+	# a user's own icon of Eitri's name in a size or format this installer never writes (96x96, say) -- and only as it
+	# writes them (shipped). Anything else there is the user's, left in place and named.
+	for _du_f in $NV_DESKTOP $NV_ICON_FILES; do
+		case $_du_f in *.desktop) _du_p=$NV_DATA/applications/$_du_f ;; *) _du_p=$NV_DATA/icons/$_du_f ;; esac
+		if [ ! -e "$_du_p" ] && [ ! -L "$_du_p" ]; then continue; fi
+		shipped "$_du_p" "$_du_f"
+		if [ "$SH" = 1 ]; then
+			set -- "$@" "$_du_p"
+		else
+			say "$_du_p was left alone: it is not as this installer writes it, so it is yours; remove it yourself if you do not need it"
+		fi
+	done
 	set -- "$@" "$NV_DATA/licenses/eitri"
 	# The entry earlier releases installed as eitri.desktop goes only if it is the one this installer
 	# wrote (old_desktop_state); a user's own file of that name is left, and named.
@@ -5166,18 +5545,6 @@ do_uninstall() {
 	ours) set -- "$@" "$NV_DATA/applications/$NV_OLD_DESKTOP" ;;
 	foreign) _du_desktop_note="$NV_DATA/applications/$NV_OLD_DESKTOP was left alone: it is not the entry an earlier Eitri installed (it is not byte for byte what an earlier installer wrote); remove it yourself if it is stale" ;;
 	esac
-	# The icon: exactly the files install writes (NV_ICON_FILES), by path -- never a pattern, which would
-	# also take a user's own icon of Eitri's name in a size or format this installer never writes
-	# (96x96, say). A path of the list holds the file this installer wrote when it is a regular file; a
-	# symlink or a directory there is the user's, left in place and named.
-	for _du_f in $NV_ICON_FILES; do
-		_du_if=$NV_DATA/icons/$_du_f
-		if [ -L "$_du_if" ] || { [ -e "$_du_if" ] && [ ! -f "$_du_if" ]; }; then
-			say "$_du_if was left alone: it is a symlink or a directory, not the icon file this installer wrote"
-		elif [ -e "$_du_if" ]; then
-			set -- "$@" "$_du_if"
-		fi
-	done
 	# The GNOME Shell extension's directory goes unless it is a symlink: then it is the user's own checkout.
 	_du_ext=$NV_DATA/gnome-shell/extensions/$NV_EXT_ID
 	if [ -L "$_du_ext" ]; then
@@ -5202,6 +5569,13 @@ do_uninstall() {
 	if [ "$_du_ours" = 1 ]; then
 		# The AppArmor profile apparmor_note wrote goes too; the copy installed under
 		# /etc/apparmor.d is root's, and the note below says how to remove it.
+		# In nvim/, each version goes whole, then the directory if that leaves it empty; as a link it goes as one.
+		if [ ! -L "$NV_DATA/eitri/nvim" ]; then
+			for _du_d in "$NV_DATA/eitri/nvim"/*; do
+				version_name "${_du_d##*/}" "$NV_NVIM_DIR_ERE"
+				if [ "$VN" = 1 ] && [ -d "$_du_d" ] && [ ! -L "$_du_d" ]; then set -- "$@" "$_du_d"; fi
+			done
+		fi
 		set -- "$@" "$NV_DATA/eitri/nvim" "$NV_DATA/eitri/apparmor"
 		# The plugin goes with them, unless that path is a link: then it is the user's own checkout.
 		if [ ! -L "$NV_DATA/eitri/eitri.nvim" ]; then
@@ -5241,8 +5615,17 @@ do_uninstall() {
 			# A package's window reads these as it reads its sidecar, so they stay with it. Each is
 			# removed by its own name: one that is a link goes as a link, and what it leads to stays.
 			if [ -z "$_du_sys" ]; then
+				if [ ! -L "$NV_SIDECAR_UPDATES" ]; then
+					for _du_d in "$NV_SIDECAR_UPDATES"/* "$NV_SIDECAR_UPDATES"/.*.tmp.*; do
+						version_name "${_du_d##*/}" "$NV_UPDATE_DIR_ERE"
+						if [ "$VN" = 1 ] && [ -d "$_du_d" ] && [ ! -L "$_du_d" ]; then set -- "$@" "$_du_d"; fi
+					done
+				fi
 				set -- "$@" "$NV_SIDECAR_UPDATES" "$NV_SIDECAR_SELECTED"
-				for _du_d in "$NV_SIDECAR_ROOT"/.selected.tmp.*; do set -- "$@" "$_du_d"; done
+				for _du_d in "$NV_SIDECAR_ROOT"/.selected.tmp.*; do
+					own_tmp "$_du_d" "$NV_SIDECAR_ROOT/.selected"
+					if [ "$OT" = 1 ]; then set -- "$@" "$_du_d"; fi
+				done
 			elif [ -e "$NV_SIDECAR_UPDATES" ] || [ -e "$NV_SIDECAR_SELECTED" ]; then
 				say "keeping $NV_SIDECAR_UPDATES and $NV_SIDECAR_SELECTED: $NV_SYSTEM_RELEASE's install uses them"
 			fi
@@ -5303,28 +5686,60 @@ do_uninstall() {
 	fi
 	acquire_lock
 
-	# One `rm -rf -- "$p"` per path.
+	# One removal per path. A directory under the data directory goes by the files this installer writes there
+	# (remove_own), as a person may have put something in it; a private nvim's version, the program, the cache's
+	# scratch and what --purge names go whole, and a link goes as a link.
+	_du_uid=$(id -u 2>/dev/null) || _du_uid=
 	_du_n=0
 	for _du_p do
-		if [ -e "$_du_p" ] || [ -L "$_du_p" ]; then
-			say "removing $_du_p"
-			run rm -rf -- "$_du_p"
-			_du_n=$((_du_n + 1))
+		if [ ! -e "$_du_p" ] && [ ! -L "$_du_p" ]; then continue; fi
+		_du_own=1
+		_du_files=
+		case $_du_p in
+		"$NV_DATA/licenses/eitri") _du_files="$NV_LICENCE_FILES NOTICE .installed-version" ;;
+		"$_du_ext") _du_files=$NV_EXT_FILES ;;
+		# doc/tags is nvim's own index of the plugin's one help file.
+		"$NV_DATA/eitri/eitri.nvim") _du_files="$NV_PLUGIN_FILES doc/tags" ;;
+		"$NV_DATA/eitri/apparmor") _du_files="eitri eitri-user-$_du_uid" ;;
+		"$NV_SIDECAR_ROOT"/[0-9a-f]* | "$NV_SIDECAR_UPDATES"/*) _du_files=$NV_SIDECAR_FILES ;;
+		"$NV_DATA/eitri/nvim" | "$NV_SIDECAR_UPDATES") ;;
+		"$NV_SIDECAR_SELECTED")
+			_du_own=0
+			if [ -d "$_du_p" ] && [ ! -L "$_du_p" ]; then
+				say "$_du_p was left alone: it is a directory, not the file this installer wrote"
+				continue
+			fi
+			;;
+		*) _du_own=0 ;;
+		esac
+		if [ "$_du_own" = 1 ] && [ ! -L "$_du_p" ]; then
+			remove_own "$_du_p" "$_du_files" "removing $_du_p"
+			if [ -n "$RO_BAD" ]; then die "cannot remove $RO_BAD (see the message above). Nothing after it was done; re-run to finish"; fi
+			_du_n=$((_du_n + RO))
+			continue
 		fi
+		say "removing $_du_p"
+		run rm -rf -- "$_du_p"
+		_du_n=$((_du_n + 1))
 	done
 	if [ "$OPT_DRY_RUN" != 1 ]; then
-		if [ "$_du_ours" = 1 ]; then
+		_du_ok=$(under_home "$NV_DATA/eitri")
+		if [ "$_du_ours" = 1 ] && [ "$_du_ok" = 1 ]; then
 			for _du_p in "$NV_SIDECAR_ROOT" "$NV_DATA/eitri"; do
 				if [ -d "$_du_p" ]; then rmdir -- "$_du_p" 2>/dev/null || :; fi
 			done
 		fi
-		if [ -d "$NV_DATA/licenses" ]; then rmdir -- "$NV_DATA/licenses" 2>/dev/null || :; fi
 		# $NV_DATA/gnome-shell/extensions is the shell's own directory for every extension of the user:
 		# it, and gnome-shell above it, go only when Eitri's was the last thing in them (rmdir removes an
-		# empty directory and nothing else, and never a symlink).
-		rmdir -- "$NV_DATA/gnome-shell/extensions" 2>/dev/null || :
-		rmdir -- "$NV_DATA/gnome-shell" 2>/dev/null || :
-		tidy_icon_dirs
+		# empty directory and nothing else, and never a symlink). The same for licenses. One that is really
+		# outside $HOME stays, and where nothing of Eitri's was removed nothing is tidied.
+		if [ "$_du_n" -gt 0 ]; then
+			for _du_p in licenses gnome-shell/extensions gnome-shell; do
+				really_in_home "$NV_DATA/$_du_p"
+				if [ "$RIH" = 1 ]; then rmdir -- "$NV_DATA/$_du_p" 2>/dev/null || :; fi
+			done
+			tidy_icon_dirs
+		fi
 	fi
 	if [ -n "$_du_desktop_note" ]; then say "$_du_desktop_note"; fi
 	if [ -n "$_du_launcher_note" ]; then say "$_du_launcher_note"; fi
@@ -5334,7 +5749,6 @@ do_uninstall() {
 	if [ -n "$_du_cfg_note" ]; then say "$_du_cfg_note"; fi
 	# A profile this install's steps put under /etc/apparmor.d stays (this installer never runs
 	# sudo): it names a path nothing runs from any more, and removing it takes root.
-	_du_uid=$(id -u 2>/dev/null) || _du_uid=
 	if [ -n "$_du_uid" ] && [ -f "$NV_APPARMOR_D/eitri-user-$_du_uid" ]; then
 		_du_aa=$(sh_quote "$NV_APPARMOR_D/eitri-user-$_du_uid")
 		say "the AppArmor profile $NV_APPARMOR_D/eitri-user-$_du_uid stays: remove it with: sudo apparmor_parser -R $_du_aa && sudo rm $_du_aa"

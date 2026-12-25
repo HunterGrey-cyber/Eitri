@@ -125,7 +125,7 @@ class SynthesizeReleaseFromCheckout(_Scratch):
     read Cargo files and fetch Verdandi stubbed. kv_get, kv_value, first7 and parse_release are the
     installer's own, so a RELEASE the function writes is read back the way an install reads it."""
 
-    FUNCTIONS = ("kv_get", "kv_value", "first7", "parse_release", "parse_release_text",
+    FUNCTIONS = ("kv_get", "kv_value", "first7", "parse_release", "parse_release_text", "temp_free",
                  "synthesize_release_from_checkout")
 
     def checkout(self, contract_text):

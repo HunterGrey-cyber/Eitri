@@ -95,7 +95,7 @@ describe("REVIEW_KEYS <-> resolveReviewKey", () => {
   });
 
   it("with a prompt open the overlay's own table is not read: only y, n and Escape mean anything", () => {
-    const question: ReviewPrompt = { kind: "revert-file", path: "a.rs", turn: 7, scope: "turn", shownTurn: 7 };
+    const question: ReviewPrompt = { kind: "revert-file", path: "a.rs", turn: 7, scope: "turn" };
     expect(resolveReviewKey(key("y"), false, question)).toEqual({ kind: "answer", answer: "yes" });
     expect(resolveReviewKey(key("n"), false, question)).toEqual({ kind: "answer", answer: "no" });
     expect(resolveReviewKey(key("Escape"), false, question)).toEqual({ kind: "answer", answer: "cancel" });
@@ -543,9 +543,22 @@ describe("x", () => {
     }
   });
 
-  it("names the first turn of the session when the session is shown, since that is what the file goes back to", () => {
-    const asked = press(loaded({ scope: "session" }), { kind: "revert" }).state;
-    expect(promptText(asked.prompt!)).toBe("revert the whole file a.rs to before turn 6? y/n");
+  it("in the whole-session view asks and posts nothing, on a hunk, a file row and the group, and says how to", () => {
+    const why = "the whole session can include your own edits, so x takes nothing back here; press S, then take changes back turn by turn";
+    const inSession = (state: ReviewState): ReviewState => ({ ...state, envelope: { ...state.envelope!, scope: "session" } });
+    const states = {
+      hunk: inSession(moveTo(opened(EMPTY_DRAFT), "hunk:a.rs:0")),
+      file: loaded({ scope: "session" }),
+      group: moveTo(loaded({ scope: "session" }), "group"),
+    };
+    for (const [on, state] of Object.entries(states)) {
+      const next = press(state, { kind: "revert" });
+      expect(next.state.prompt, on).toBeNull();
+      expect(next.effect, on).toBeNull();
+      expect(next.state.status, on).toBe(why);
+    }
+    // The key it names leads to the turn view.
+    expect(press(states.file, { kind: "scope" }).effect).toMatchObject({ kind: "request", scope: "turn" });
   });
 
   it("on a comment deletes it", () => {

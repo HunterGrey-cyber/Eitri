@@ -757,7 +757,7 @@ t_cmd_prune_failing_keeps_the_update() {
 	cat >"$T/rmfail/rm" <<'RM_STUB'
 #!/bin/sh
 for a do
-	case $a in */updates/0.3.1) echo "rm: refused" >&2; exit 1 ;; esac
+	case $a in */updates/0.3.1/*) echo "rm: refused" >&2; exit 1 ;; esac
 done
 for m in /usr/bin/rm /bin/rm; do
 	if [ -x "$m" ]; then exec "$m" "$@"; fi

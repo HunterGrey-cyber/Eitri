@@ -63,7 +63,7 @@ pub use remote_turns::{
     QueuedFrom, RemoteAsker, RemoteRefused, RemoteSent, REMOTE_QUEUED_MAX_BYTES, REMOTE_QUEUED_MAX_ITEMS,
     REMOTE_QUEUE_FULL,
 };
-pub use shell::{shell_command, ShellEnded};
+pub use shell::{join_draft, shell_command, ShellEnded};
 
 #[cfg(test)]
 mod broker_card_tests;
@@ -1869,6 +1869,13 @@ pub const REMOTE_RESUME_UNAVAILABLE: &str = "session resume is not available on 
 /// Why a `!` line is refused in a remote tab: Eitri runs it on this machine, where the project is not the server's.
 pub const SHELL_LINES_REMOTE_UNAVAILABLE: &str = "shell lines are not available on remote tabs yet";
 
+/// Why a tab whose `!` line runs does not leave this window's tab set (a move, `tab.break`, a terminal) and does not
+/// start over: the line runs here and is killed with the tab that leaves, its report never reaching the conversation.
+pub const SHELL_LINE_HOLDS_THE_TAB: &str = "a `!` line is running: stop it with Ctrl+c or let it end first";
+/// Why a tab with a `!` line waiting to run stays in this window.
+pub const SHELL_LINE_WAITS: &str =
+    "a `!` line waits to run here: let it run, take it back, or press r if the session has ended";
+
 pub struct TabSet {
     pub send_port: Option<crate::remote_sync::flush::SendPort>,
     last_link_states: BTreeMap<u64, (u64, Option<agent::RemoteLinkState>)>,
@@ -2425,10 +2432,10 @@ impl TabSet {
     /// as for any session taken away, the tab becomes `NotStarted` (so no further turn can be sent), and
     /// the backend is returned retired, counted until the caller reports its shutdown with
     /// [`TabSet::retire_done`]. `None`, and the tab untouched, when it holds no live session.
-    /// A tab frozen for a move, busy with a visible or unseen CLI turn, or holding background work or a
-    /// waiting question is not taken.
+    /// A tab frozen for a move, busy with a visible or unseen CLI turn or a `!` line, or holding a waiting `!` line,
+    /// background work or a waiting question is not taken.
     pub fn take_for_handoff(&mut self, tab: TabId) -> Option<Retired> {
-        if self.moving.contains(&tab.0) {
+        if self.moving.contains(&tab.0) || self.shell_line_runs(tab) || self.shell_line_waits(tab) {
             return None;
         }
         let t = self.get_mut(tab)?;
@@ -4111,6 +4118,10 @@ impl TabSet {
         if self.moving.contains(&id.0) {
             return Err(MOVING.to_string());
         }
+        // The line reports to the session that is going: a fresh one would be given its output.
+        if self.shell_line_runs(id) {
+            return Err(SHELL_LINE_HOLDS_THE_TAB.to_string());
+        }
         let tab = self.get_mut(id).ok_or_else(|| format!("no tab {}", id.0))?;
         let waiting = matches!(tab.backend, TabBackend::AwaitingTrust(_));
         match tab.wire_state() {
@@ -4155,7 +4166,7 @@ impl TabSet {
         tab.remote_agent = None;
         tab.remote_agent_stopped = false;
         tab.send_sync = Default::default();
-        tab.replace_draft(parts.join("\n\n"));
+        tab.replace_draft(join_draft(parts, "\n\n"));
         tab.attention.restart();
         self.stop_desk_send(id, &stopped);
         self.pending_bypass = None;
@@ -6955,7 +6966,7 @@ impl TabSet {
         };
         let text = match tab.draft().trim().is_empty() {
             true => draft,
-            false => format!("{}\n\n{draft}", tab.draft()),
+            false => join_draft(vec![tab.draft().to_string(), draft], "\n\n"),
         };
         tab.replace_draft(text);
     }
@@ -7418,6 +7429,8 @@ impl TabSet {
             self.tabs[at].agent = planned.agent;
             self.give_mode(at, mode);
             self.give_saved_row_key(at, planned.row_key.as_deref());
+            // Its next start plans first, and every write of the file until then says it planned.
+            self.tabs[at].plan_on_start = planned.plan_origin.is_some();
             self.give_restored_draft(target, planned.draft);
             let tab = &mut self.tabs[at];
             tab.failed_after_start = false;
@@ -7468,7 +7481,7 @@ impl TabSet {
         }
         t.session.queue_note = None;
         t.session.queue_error = None;
-        Some((parts.join("\n\n"), images))
+        Some((join_draft(parts, "\n\n"), images))
     }
 
     /// A start that will not happen (its trust question was answered no, or it was put off): what was queued behind
@@ -7514,6 +7527,8 @@ impl TabSet {
                     // returns it to its source, which takes the key up again): the empty tab is named afresh.
                     t.row_key = RowKey::new();
                     t.replace_draft(unsent);
+                    // The restored record's plan step went back with it; the emptied tab asks for nothing.
+                    t.plan_on_start = false;
                     self.give_mode(at, mode);
                 }
                 self.images_back_to_draft(tab, images);

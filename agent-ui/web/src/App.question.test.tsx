@@ -42,7 +42,7 @@ function ask() { dispatch({ kind: "events", tab: 1, fromRevision: 3, throughRevi
 const answers = () => messages.filter((m) => m.type === "question_answer" || m.type === "question_decline");
 
 describe("questions in the page", () => {
-  it("replaces the composer, then restores its text and caret after settlement", () => {
+  it("waits over a draft, replaces the composer once the person goes to it, then restores its text and caret after settlement", () => {
     const { container, press, root } = setup();
     press("i", {}, root);
     const composer = container.querySelector<HTMLTextAreaElement>('[aria-label="Message the agent"]')!;
@@ -50,7 +50,10 @@ describe("questions in the page", () => {
     composer.setSelectionRange(4, 4); fireEvent.select(composer);
     ask();
     expect(container.querySelector(".question-dock")).toBeTruthy();
-    expect(composer.closest("[hidden]")).toBeTruthy();
+    expect(composer.closest("[hidden]")).toBeNull();
+    expect(document.activeElement).toBe(composer);
+    pause(300); press("Escape"); pause(300); press("i", {}, root);
+    expect(container.querySelector<HTMLElement>(".composer")!.hidden).toBe(true);
     pause(300); press("Enter");
     expect(answers()).toHaveLength(1);
     dispatch({ kind: "events", tab: 1, fromRevision: 4, throughRevision: 5, events: [{ type: "question_settled", interaction_id: "q1", outcome: "answered", answers: [], reason: null }] });

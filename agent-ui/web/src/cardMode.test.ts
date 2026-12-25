@@ -230,7 +230,10 @@ describe("cardKey: digits", () => {
     expect(cardKey(entered(), key("2", ARMED, { altKey: true })).intent.kind).toBe("refuse");
     expect(
       cardKey(entered(), key("2", ARMED, { getModifierState: (m: string) => m === "AltGraph" })).intent.kind,
-    ).toBe("refuse");
+    ).toBe("write");
+    for (const held of ["Super", "Hyper"]) {
+      expect(cardKey(entered(), key("2", ARMED, { getModifierState: (m: string) => m === held })).intent.kind, held).toBe("refuse");
+    }
   });
 });
 
@@ -343,7 +346,7 @@ describe("cardKey: the other keys of card mode", () => {
     expect(cardKey(entered(), key("p", ARMED, { altKey: true })).intent).toEqual({ kind: "other-card", delta: -1 });
     expect(cardKey(entered(), key("n", ARMED, { altKey: true, ctrlKey: true })).intent.kind).toBe("refuse");
     expect(cardKey(entered(), key("N", ARMED, { altKey: true, shiftKey: true })).intent.kind).toBe("refuse");
-    expect(cardKey(entered(), key("n", ARMED)).intent.kind).toBe("refuse");
+    expect(cardKey(entered(), key("n", ARMED)).intent.kind).toBe("write");
   });
 
   it("a held Alt+n or Alt+p moves to no card: its repeat is refused and re-arms", () => {
@@ -382,22 +385,33 @@ describe("cardKey: the other keys of card mode", () => {
     );
   });
 
-  it("any other key is refused with the card's own digits", () => {
+  it("a character it has no key for is the message box's, and drops the mark and an answer in flight", () => {
+    for (const k of ["a", "d", "D", "y", "n", "g", "i", "?", ":", " ", "é", "你", "𝒶"]) {
+      const next = cardKey({ ...entered(), highlight: 0 }, key(k, ARMED));
+      expect(next.intent, k).toEqual({ kind: "write" });
+      expect([next.state.highlight, next.state.answering], k).toEqual([null, null]);
+      expect(cardKey(entered(), { ...key(k, ARMED), onButton: true }).intent.kind, k).toBe(k === " " ? "refuse" : "write");
+      expect(cardKey(entered(), { ...key(k, ARMED), replayed: true }).intent.kind, k).toBe("refuse");
+      for (const held of [{ ctrlKey: true }, { altKey: true }, { metaKey: true }]) expect(cardKey(entered(), key(k, ARMED, held)).intent.kind, k).not.toBe("write");
+    }
+  });
+
+  it("any other key, a held letter among them, is refused with the card's own digits", () => {
     for (const k of ["a", "d", "D", "y", "n", "g", "i"]) {
-      expect(cardKey(entered(), key(k, ARMED)).intent).toEqual(
+      expect(cardKey(entered(), key(k, ARMED, { repeat: true })).intent).toEqual(
         refused(`${k}: letters never answer a card — 1-3, or h/l then Enter; Esc leaves`),
       );
     }
     // A key that is no letter is told it is none of card mode's keys.
     for (const k of ["?", ":"]) {
-      expect(cardKey(entered(), key(k, ARMED)).intent).toEqual(
+      expect(cardKey(entered(), key(k, ARMED, { repeat: true })).intent).toEqual(
         refused(`${k}: not a card-mode key — 1-3, or h/l then Enter; Esc leaves`),
       );
     }
-    expect(cardKey(entered(BROKER), key("a", ARMED)).intent).toEqual(
+    expect(cardKey(entered(BROKER), key("a", ARMED, { repeat: true })).intent).toEqual(
       refused("a: letters never answer a card — 1-2, or h/l then Enter; Esc leaves"),
     );
-    expect(cardKey(entered(), key(" ", ARMED)).intent).toEqual(
+    expect(cardKey(entered(), key(" ", ARMED, { repeat: true })).intent).toEqual(
       refused("Space: not a card-mode key — 1-3, or h/l then Enter; Esc leaves"),
     );
     expect(cardKey(entered(), key("x", ARMED, { ctrlKey: true })).intent).toEqual(
@@ -648,7 +662,7 @@ describe("the after-half", () => {
     expect(r.state.answering).toBeNull();
     expect(r.state.armFrom).toBe(ARMED + 6 * 40);
     expect(keyAnswerProof(r.state, CARD, ARMED, true, LATE)).toBeNull();
-    expect(r.intent.kind).toBe("refuse");
+    expect(r.intent.kind).toBe("write");
   });
 
   it("an arrival in the after-half voids the answer's proof", () => {

@@ -104,11 +104,17 @@ line above the input box also counts what its edits have changed so far (`2 file
 
 ## Reverting and undoing
 
-`x` on a hunk puts that hunk's lines back the way they were before the turn (in the session view, before the
-session's first turn). `x` on a file row reverts the whole file and asks first:
+`x` on a hunk puts that hunk's lines back the way they were before the turn. `x` on a file row reverts the whole
+file and asks first:
 `revert the whole file <path> to before turn N? y/n`. A file the turn created is deleted, a file the turn
 deleted comes back with the mode it had, and a link comes back as a link. A binary file, a file the turn created
 or deleted, and a symbolic link can only be reverted whole: `x` on one of their hunks is refused and says so.
+
+In the whole-session view `x` reverts nothing, neither a hunk nor a file. That view shows everything that changed
+since the session began, so it can include the edits you saved yourself between two turns and the files you made
+then. The footer says `the whole session can include your own edits, so x takes nothing back here; press S, then
+take changes back turn by turn`: `S` leads back to one turn, `[` and `]` step to the others, and `x` works there.
+Start with the newest turn, since lines that a later turn changed again are not reverted.
 
 A reverted hunk or file is marked `reverted`. `u` undoes the last revert made here and puts the file back
 byte for byte, mode included; the mark then reads `reverted, undone`. Neither key writes anything unless

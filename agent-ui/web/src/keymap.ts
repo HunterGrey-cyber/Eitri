@@ -1243,7 +1243,7 @@ export const REVIEW_KEYS: KeyHelp[] = [
   { keys: "gg / G", what: "First / last stop" },
   { keys: "Ctrl+d / Ctrl+u", what: "Several stops down / up" },
   { keys: "Enter", what: "Open or close the file's hunks (on a hunk: close its file); on the folded group: open it; on an interrupted revert: restore it or forget it" },
-  { keys: "x", what: "On a hunk: revert it. On a file row: revert the whole file (asks y/n). On a comment: delete it" },
+  { keys: "x", what: "On a hunk: revert it. On a file row: revert the whole file (asks y/n); the whole-session view reverts neither. On a comment: delete it" },
   { keys: "u", what: "Undo the last revert made here" },
   { keys: "i", what: "Comment on the hunk under the cursor: a one-line input (Enter saves, Esc cancels)" },
   { keys: "s", what: "Send the draft's comments and reverts to the agent, after showing what will be sent (y sends, n cancels)" },

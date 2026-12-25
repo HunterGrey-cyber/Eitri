@@ -2,6 +2,13 @@ Eitri @VERSION@ -- Sick of reading agent replies and Markdown in a terminal? Run
 Built from commit @COMMIT@ in the Ubuntu 24.04 release container. It runs on glibc 2.39, GTK 4.14
 and WebKitGTK 2.40 (the webkitgtk-6.0 API) or newer.
 
+**Coming from 0.4.1? Please update.** In 0.4.1, text typed while the message box did not have the cursor could approve a
+waiting command, or turn on `bypass permissions` for a tab. After the update, look once at the bottom line of each of your
+tabs: if it says `bypass permissions on` and you did not choose that, press `Shift+Tab` for another mode.
+
+**Installed with `install.sh`, with plugins of your own?** Before you update, move them to `~/.local/share/eitri/plugins`:
+those in `~/.local/lib/eitri` go with every update, downgrade or uninstall.
+
 0.4.0 is for running several agents next to your own Neovim. Every window shares what its agents are doing, so you can
 see which one waits for you and go to it with one key. Claude tabs get plan mode, pasted images, your open buffers as
 context and vim-style keys in the panel, and permission cards are answered in a mode of their own. On Hyprland, sway
@@ -13,6 +20,136 @@ lives on another Linux machine, over ssh (experimental, off by default). Your Ne
 0.4.1 is 0.4.0 with fixes: permission checks that now ask where they could not look, data a failed move or an
 unreadable file no longer costs you, and a set of smaller fixes in the panel, the editor and remote windows. Claude
 tabs also start the Claude CLI under the name `eitri`.
+
+0.4.2 is a small repair of 0.4.1. A second click no longer answers a permission card you have not read, a sentence
+typed while a question or a plan waits no longer answers it, and a page in a panel no longer puts its own text
+where a middle click pastes it. A few more faults are fixed: two that could cost you your own edits or run words you
+meant as a message, a lost plan mode, and one in how Eitri finds the programs it starts.
+
+## What's new since 0.4.1
+
+**Update from 0.4.1: a click into a question or a plan, then typing**
+
+- In 0.4.1, if you clicked into the box of a waiting question or plan, beside its buttons, and then typed a message, the
+  box took the letters as its own keys, and the `Enter` at the end could answer the question or approve the plan, in Auto
+  too. Now every letter you type after such a click goes to the message box, and `Enter` sends your message.
+  Severity: high.
+- The same after a click in the conversation: a sentence and `Enter` twice could answer the question, or approve the plan
+  in Auto. After a click letters lead into no question, plan or card now. To go in by key, press `Esc`, then `i`, as the
+  line at the question or plan says, or `Alt+n` for a card. What you type after such a click can still be lost, as
+  letters are keys of the conversation. Severity: high.
+
+**A word typed at a permission card**
+
+- In 0.4.1, if you went into a waiting permission card with `Alt+n` and then typed a word, the card took the letters as its
+  own keys, and `Enter` could run the command. Now the first letter that is no key of the card goes to the message box,
+  with everything you type after it, and the card keeps waiting. The card's own keys work as before. Severity: high.
+
+**Words typed slowly, and Bypass**
+
+- In Auto, words typed slowly while the message box did not have the cursor could switch the tab to Bypass, which approves
+  waiting cards. Now a `y` less than a second right behind a letter does not confirm the switch. After `Shift+Tab` it counts
+  as before. Severity: high.
+
+**The question whether to trust a project**
+
+- A `y` typed right after `Esc` had closed the jump labels no longer trusts the project: an answer counts a quarter of a
+  second after the labels are gone, as it does after any other key. Severity: medium.
+
+**The edge of the message box**
+
+- A click on the edge of the message box, or beside the images in it, puts the cursor in the box. Before, nothing had the
+  cursor after such a click, and the sentence you typed was lost.
+
+**Permission cards and the mouse**
+
+- A second click no longer answers a card you have not read. In 0.4.1, when several cards waited, the next one could
+  come up right under the mouse, and a double click on `Approve` approved that one too. Now a button that answers a
+  card, a question or a plan takes a click only when you have moved the mouse since the button came to stand there, and
+  the second click of a double click answers nothing. Severity: high.
+- So the first click on a card that has just come up under your mouse may need a small move of the mouse first. The status
+  line says so: `move the pointer first: this answer came under it`. Keys work as before.
+- While a reply is still scrolling, a card that waits for your approval moves up with it, and it may take several clicks
+  to hit it. Click when it has stopped, or press `Alt+n` and then `1`.
+- In a narrow window the status line cuts the reason for a refused click short.
+
+**While a question or a plan waits**
+
+- A sentence you type no longer answers a question or approves a plan. Before, the question's or plan's box read the
+  letters as its own keys, so `Enter` at the end could send an answer or approve the plan, and the sentence was lost.
+  Now a question or a plan that appears while you write leaves the keys to the message box. If you were not writing, its
+  box takes the keys, but no letter works there: every letter goes to the message box. The arrows, `Tab`, `Enter` and
+  `Esc` do, and in a question the digits and `Space`. `h`, `j`, `k` and `l` move in it only once you have gone there by key
+  (`Ctrl+k`, then `i`), and until you click. Then, at the
+  first letter that is no key of it, the message box takes over with everything you have typed, except on the row
+  `Type something`, where you write your own answer. While the message box has the keys, the question's or
+  plan's box says how to get into it: `Esc, then i to answer by key` (or `to review by key`). Severity: high.
+- A question or a plan that comes after a message written with an input method (one for Chinese, for example) can be
+  answered again. In 0.4.1 neither the keys nor the mouse answered it, because a key the input method had used counted as
+  still held down. The way out there: go to another pane and back (`Ctrl+h`, `Ctrl+l`), then `i`; or reload the page with
+  `Ctrl+b r`, then `i`. The same happened after `Ctrl+[` pressed as `Esc`. Severity: high.
+- A question or a plan that comes while you search your earlier prompts (`Ctrl+r`) leaves the keys to the search. Before,
+  the `Tab` and `Enter` meant for it could approve the plan. A message of pictures alone keeps the keys too. Severity: high.
+- The hint `i or Ctrl+j to type` goes away when a question or a plan gets the keys; `i` there leads to the message box.
+
+**Your own files**
+
+- In the change review, `x` no longer takes changes back in the view of the whole session (`S`). That view also holds
+  what you saved yourself between two turns, so `x` could undo your own edits and delete files you had created. It now
+  changes nothing and says how to do it instead: press `S`, then take changes back turn by turn, the newest turn
+  first. In the view of one turn `x` works as before, and `u` still undoes the last revert.
+- **An uninstall, an update or `eitri sidecar update` could delete or overwrite files of your own in Eitri's folders.**
+  That was so for a file you had put into one of them under `~/.local/share`, for files behind a folder of Eitri's Neovim
+  plugin that you had made a link, and for a desktop entry or icon of your own under Eitri's file name. Now the installer
+  removes only the files it wrote, and a folder with anything else in it stays. It writes nothing through such a link and
+  names the folder it did not update. An entry or icon of yours stays at an uninstall, and so does a folder of yours named
+  `eitri.old` or `eitri.new` in `~/.local/lib`; an install or update moves it to `<name>.bak-<date>`. If something of
+  yours has the very name of one of the installer's temporary files, the run stops and leaves it. Three folders still go
+  whole: the program's (`~/.local/lib/eitri`), a private Neovim version's and the download cache. **0.4.1 still does it
+  when you uninstall it, and so does an `install.sh` you downloaded for 0.4.1: update first, with the installer downloaded
+  afresh.** Severity: medium.
+
+**`!` lines in Claude tabs**
+
+- A `!` command that you stopped, or that could not start, goes back into the message box only when the box is empty.
+  Before, it was put in front of what you had typed since, and `Enter` ran your words as part of the command. With text
+  in the box, the command is in the prompt history (`↑`) and the box says so.
+- Text that comes back into the message box together with a `!` command (a queue taken back, a refused message, `r` on
+  an ended session) stands in front of the command, for the same reason.
+- While a `!` command runs or waits, its tab stays in its window. Moving it to another window, breaking it out or
+  handing it to a terminal is refused with a message. Before, the move ended a running command, and a waiting one
+  could reach the agent as a message.
+- `r` on an ended session waits until a running `!` command has ended.
+
+**Plan mode**
+
+- A tab that was in plan mode when the window closed starts in plan mode again with your first message, also when you
+  put off the project's trust question and start the tab later. Until that message its status line shows the mode it
+  goes back to after the plan. Before, a put-off tab came back without planning.
+
+**Finding programs**
+
+- Eitri looks up the agents and the tools they use, Neovim, git for turn review and path completion, and Neovide for
+  `eitri split` only in the absolute directories of your `PATH`. Before, an empty or relative entry in `PATH` could make
+  it start one of them from the project you opened. If your `PATH` has only absolute directories, nothing changes.
+  Severity: medium.
+
+**Pages in panels**
+
+- A page in a panel (a page `init.lua` opens, or a plugin's) no longer puts its own text where a middle click pastes
+  it, unless you have just used a page. Before, a page could do that with nobody touching it. When a page tries, what
+  you last selected in that window's terminal or chat comes back; if another program held the selection, a middle
+  click pastes nothing until you select again. While such a page is open, a selection of over 1 MiB in the chat, or
+  one made with `Select All` in its right-click menu, is not pasted. While you hold a button in such a page, and for a
+  second after a key, a click or a touch there, what pages select still counts as yours. Severity: medium.
+
+**What this can break:**
+
+- **`x` on the whole session.** Take changes back turn by turn instead. A later version is to bring it back in a form
+  that keeps your own edits.
+- **Relative entries in `PATH`,** such as `.` or `./node_modules/.bin`: agents, the window's Neovim and `eitri split`
+  no longer find programs through them. Use `npx`, an npm script, the program's path or an absolute entry. The bottom
+  terminal keeps your `PATH` as it is.
 
 ## What's new since 0.4.0
 
@@ -709,7 +846,7 @@ Not tried yet:
 - steering a message into a running turn anywhere but a Claude Code tab;
 - the editor tools with a language server, and `terminal.claude_ide` with an interactive `claude`.
 
-0.4.1 is an early release and not yet stable: expect rough edges, and the `init.lua` API and the default keys may
+0.4.2 is an early release and not yet stable: expect rough edges, and the `init.lua` API and the default keys may
 still change during 0.x. What you may run into is listed in the known issues (`docs/known-issues.md` in the
 repository).
 

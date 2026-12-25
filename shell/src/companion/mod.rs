@@ -197,9 +197,12 @@ fn split_refused_message(project_root: &Path, why: &str) -> String {
     }
 }
 
-/// The first executable file called `name` in `path`'s directories.
+/// The first executable file called `name` in the directories of `path` that the editor gets too
+/// (`agent::jsonrpc_link::child_path`): an empty or relative one would find a program the project holds.
 fn find_in_path(path: &std::ffi::OsStr, name: &str) -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
+    let searched = agent::jsonrpc_link::child_path(Some(path));
+    let path = searched.as_deref().unwrap_or(path);
     std::env::split_paths(path).map(|dir| dir.join(name)).find(|candidate| {
         candidate
             .metadata()
@@ -393,6 +396,12 @@ mod tests {
         let path = std::env::join_paths([&first, &second, &third]).unwrap();
         assert_eq!(find_in_path(&path, "tool"), Some(third.join("tool")));
         assert_eq!(find_in_path(&path, "absent"), None);
+        // The same directory reached by a relative entry: from the tests' working directory up to `/`.
+        let cwd = std::env::current_dir().unwrap();
+        let up: PathBuf = cwd.components().skip(1).map(|_| "..").collect();
+        let relative = up.join(third.strip_prefix("/").unwrap());
+        assert!(relative.join("tool").is_file(), "{}", relative.display());
+        assert_eq!(find_in_path(relative.as_os_str(), "tool"), None);
         let _ = std::fs::remove_dir_all(&root);
     }
 

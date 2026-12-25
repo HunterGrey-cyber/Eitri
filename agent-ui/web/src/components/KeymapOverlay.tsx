@@ -355,7 +355,7 @@ export const KeymapOverlay = forwardRef<HTMLDivElement, Props>(function KeymapOv
         title="Answering a card"
         headingRef={cardHeading}
         rows={CARD_KEYS}
-        note="Card mode: Alt-n / Alt-p from browsing or typing, or Enter on a card's row (on its own). A digit answers only once the card has been on screen in card mode for a moment, and any other key in between makes it wait again. A card never takes card mode by itself."
+        note="Card mode: Alt-n / Alt-p from browsing or typing, or Enter on a card's row (on its own). A digit answers only once the card has been on screen in card mode for a moment; any other character goes to the message box. A card never takes card mode by itself."
       />
       {pages.length > 0 && (
         <section>
@@ -428,11 +428,11 @@ export const KeymapOverlay = forwardRef<HTMLDivElement, Props>(function KeymapOv
           title="Claude's question"
           headingRef={questionHeading}
           rows={QUESTION_KEYS}
-          note="While Claude asks, the question takes the box's place; only keys you press answer it."
+          note="A question takes the box's place; only keys you press answer it. Letters work there after Ctrl+k, i."
         />
       )}
       {claudeSlashCommands && <Section title="Claude's plan" headingRef={planHeading} rows={PLAN_KEYS}
-        note="A plan waiting for review takes the box's place; only an Enter pressed on its own decides it." />}
+        note="A plan takes the box's place; only an Enter on its own decides it. Letters work there after Ctrl+k, i." />}
       <Section title="Anywhere in the window" rows={windowKeys} />
       <Section
         title={`After ${prefixLabel}`}

@@ -141,6 +141,12 @@ harness = false
 name = "launch_started_line"
 harness = false
 
+# Which `nvim` a window's editor starts when `PATH` leads into the project; a plain `main` on the test's own Xvfb, opt-in
+# with `-- --ignored`.
+[[test]]
+name = "editor_nvim_in_project"
+harness = false
+
 # The binary as the composer images' decoder (`attachment-decoder`); a plain `main` on the test's own Xvfb. With
 # `EITRI_MEASURE_DECODER=1` it also prints what re-executing the binary costs per image.
 [[test]]

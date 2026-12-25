@@ -12,6 +12,7 @@ import {
   notApprovableFlash,
   shiftedDigitFlash,
 } from "./app/flashes";
+import { writes } from "./app/typedWords";
 import { isPlainAnswerKey, type KeyLike } from "./keymap";
 import { isShiftTab } from "./modeKey";
 import { isModifierKey, TYPING_GUARD_MS } from "./typingGuard";
@@ -95,9 +96,11 @@ export function denyIndex(answers: readonly CardAnswer[]): number {
 export function denyDigit(answers: readonly CardAnswer[]): number {
   return denyIndex(answers) + 1;
 }
+/** Where the person went while a question or plan waits; `byKey`: into its dock, by a key. */
+export type DockChoice = { dock: string; keys: "dock" | "box"; byKey?: boolean };
 /** Where card mode was entered from, so the page can go back there: the mode, the cursor row's key, and the
- *  composer's caret when entered from the box. */
-export type CardOrigin = { mode: "browse" | "input" | "dock"; cursorKey: string | null; caret: number | null };
+ *  composer's caret when entered from the box, and which question or plan when entered from its dock, if the person had gone there. */
+export type CardOrigin = { mode: "browse" | "input" | "dock"; cursorKey: string | null; caret: number | null; dock?: DockChoice | null };
 export type CardModeState = {
   card: CardRef;
   origin: CardOrigin;
@@ -108,7 +111,7 @@ export type CardModeState = {
   reasonOpen: boolean;
   answering: { button: number; pressedAt: number; withReason: boolean } | null; // the after-half in flight
 };
-export type CardKey = KeyLike & { repeat: boolean; replayed: boolean; pressedAt: number; code?: string };
+export type CardKey = KeyLike & { repeat: boolean; replayed: boolean; pressedAt: number; code?: string; onButton?: boolean };
 export type CardIntent =
   | {
       kind: "answer";
@@ -124,6 +127,7 @@ export type CardIntent =
   | { kind: "leave" } // Esc (Ctrl+[ arrives as Escape), Ctrl+c
   | { kind: "other-card"; delta: 1 | -1 } // Alt+n / Alt+p
   | { kind: "scroll"; by: "row" | "half"; delta: 1 | -1 } // j k Down Up / Ctrl+d Ctrl+u
+  | { kind: "write" } // a character the card has no key for: the message box's, with all that follows
   | { kind: "help" } // F1
   | { kind: "ignore" } // a bare modifier
   | { kind: "refuse"; flash: string };
@@ -132,7 +136,7 @@ export type CardIntent =
  *  the reason field closed, no answer in flight. */
 export function enterCardMode(card: CardRef, origin: CardOrigin, offer: CardOffer, pressedAt: number): CardModeState {
   if (!answersValid(offer.answers)) {
-    throw new Error("card mode takes 2 to 9 answers, exactly one deny-like, and that one last");
+    throw new Error("card mode: bad answers");
   }
   return {
     card,
@@ -273,6 +277,8 @@ export function cardKey(s: CardModeState, ev: CardKey): { state: CardModeState; 
   if (isCtrlOnly(ev, "u")) return not({ kind: "scroll", by: "half", delta: -1 });
   if (ev.key === "F1" && !ev.ctrlKey && !ev.altKey && !ev.metaKey) return not({ kind: "help" });
   if (isCtrlOnly(ev, "g")) return refuse(CTRL_G_IN_CARD_FLASH);
+  // Space on a button of the page would press it: refused there, as Enter is.
+  if (!ev.repeat && writes(ev) && !(ev.key === " " && ev.onButton)) return not({ kind: "write" });
   return refuse(lettersNeverAnswerFlash(keyName(ev), n));
 }
 

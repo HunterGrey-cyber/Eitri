@@ -850,7 +850,7 @@ function foldEvent(state: AgentUiState, event: AgentDomainEvent, seq: Seq, onUnk
     default: {
       // Exhaustiveness guard: a new AgentDomainEvent variant added on the Rust side without a
       // matching TS case lands here at runtime -- observable, never silently dropped.
-      console.warn("agent-ui: completely unhandled event shape from Rust", event);
+      console.warn("agent-ui: unhandled event", event);
       onUnknown?.(event);
       return state;
     }

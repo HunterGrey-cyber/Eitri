@@ -60,6 +60,10 @@ describe("appendQuote", () => {
     expect(appendQuote("hello", quote)).toBe(`hello\n\n${quote}`);
   });
 
+  it("goes ahead of a ! line, which would take it as part of the command", () => {
+    expect(appendQuote("!sleep 60", quote)).toBe(`${quote}!sleep 60`);
+  });
+
   it("two quotes in order stack, each its own blockquote", () => {
     const second = formatQuote("second thing")!;
     const once = appendQuote("", quote);

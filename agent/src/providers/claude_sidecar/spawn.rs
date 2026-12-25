@@ -30,6 +30,7 @@
 
 use super::contract::{SidecarVersion, BUNDLED_SIDECAR_VERSION};
 use crate::claude_entrypoint::{override_for, ClaudeEntrypoint, ENTRYPOINT_VAR};
+use crate::jsonrpc_link::child_path;
 use crate::provider::ProviderInfo;
 use std::collections::{HashSet, VecDeque};
 use std::ffi::{OsStr, OsString};
@@ -1612,7 +1613,7 @@ fn sidecar_command(
 
 /// [`sidecar_command`] with the inherited environment and the entrypoint choice named, so a test can state
 /// both. `inherited` answers for the variables the rules read (the test-seam switch, `BASH_MAX_TIMEOUT_MS`,
-/// `CLAUDE_CODE_ENTRYPOINT`); everything else the child inherits as it is.
+/// `CLAUDE_CODE_ENTRYPOINT`, `PATH`); everything else the child inherits as it is.
 fn sidecar_command_for(
     program_path: &Path,
     program_args: &[PathBuf],
@@ -1715,6 +1716,10 @@ pub fn sidecar_env_policy(
         "BASH_MAX_TIMEOUT_MS".into(),
         inherited("BASH_MAX_TIMEOUT_MS").unwrap_or_else(|| "2147483647".into()),
     ));
+    // The sidecar looks `node` and `claude` up on its `PATH`, and the CLI and every command it runs work in the project.
+    if let Some(path) = child_path(inherited("PATH").as_deref()) {
+        set.push(("PATH".into(), path));
+    }
     // Only a discovered install path overrides the inherited CLI choice. With no handoff, a
     // person's named CLI, PATH lookup or missing CLI keeps its existing environment.
     if let Some(cli) = cli_found {
@@ -1730,7 +1735,7 @@ pub fn sidecar_env_policy(
 
 /// Apply shared sidecar overrides in the same order for local and detached children.
 pub fn apply_sidecar_env(command: &mut Command, policy: &SidecarEnv) {
-    // Apply the IDE guard, removals, account, timeout, CLI handoff and entrypoint in that order.
+    // Apply the IDE guard, removals, account, timeout, `PATH`, CLI handoff and entrypoint in that order.
     let mut set = policy.set.iter();
     if let Some((key, value)) = set.next() {
         command.env(key, value);
@@ -1931,6 +1936,23 @@ mod environment_regression {
         }
     }
 
+    /// The sidecar, and through it the CLI and every command, gets only the absolute entries of the `PATH`; one of
+    /// absolute entries alone is inherited as it is.
+    #[test]
+    fn the_sidecar_gets_only_absolute_path_entries() {
+        for (theirs, expected) in [
+            (Some(":rel:/usr/bin::/bin:"), Some("/usr/bin:/bin")),
+            (Some(""), Some("/usr/bin:/bin")),
+            (None, Some("/usr/bin:/bin")),
+            (Some("/opt/bin:/usr/bin"), None),
+        ] {
+            let inherited = |key: &str| theirs.filter(|_| key == "PATH").map(OsString::from);
+            let policy = sidecar_env_policy(&inherited, None, false, None, ClaudeEntrypoint::Sdk);
+            let set = policy.set.iter().find(|(key, _)| key == "PATH");
+            assert_eq!(set.map(|(_, path)| path.to_str().unwrap()), expected, "{theirs:?}");
+        }
+    }
+
     fn sorted(mut policy: SidecarEnv) -> SidecarEnv {
         policy.set.sort();
         policy.remove.sort();
@@ -1960,12 +1982,13 @@ mod environment_regression {
 }
 
 /// An inherited environment for the tests of [`sidecar_command_for`]: the test-seam switch and
-/// `BASH_MAX_TIMEOUT_MS` as given, and nothing else set.
+/// `BASH_MAX_TIMEOUT_MS` as given, a `PATH` of absolute entries, and nothing else set.
 #[cfg(test)]
 fn test_inherited(keep_test_seams: bool, bash_max_timeout: Option<&OsStr>) -> impl Fn(&str) -> Option<OsString> + '_ {
     move |key: &str| match key {
         TEST_SEAMS_VAR => keep_test_seams.then(|| "1".into()),
         "BASH_MAX_TIMEOUT_MS" => bash_max_timeout.map(OsStr::to_os_string),
+        "PATH" => Some("/usr/bin:/bin".into()),
         _ => None,
     }
 }
@@ -2340,6 +2363,43 @@ pub(crate) fn end_adopted(pidfd: &crate::child::PidFd, grace: Duration) {
 
 #[cfg(test)]
 mod tests {
+
+    /// A `claude`, `node` or `git` the project holds is not started by a sidecar running in it, however the window's
+    /// `PATH` leads into the working directory; one on an absolute entry is. The stand-in looks the names up as the
+    /// sidecar, the CLI and its commands do.
+    #[test]
+    fn a_program_the_project_holds_is_never_started_through_the_path() {
+        let scratch = crate::external_link::test_support::Scratch::new();
+        for dir in ["project/bin", "tools"] {
+            std::fs::create_dir_all(scratch.0.join(dir)).unwrap();
+        }
+        let tools = scratch.0.join("tools");
+        let path = format!(":.:bin:{}:/usr/bin:/bin:", tools.display());
+        if !crate::testkit::environment::in_child(&[("PATH", Some(OsStr::new(&path)))]) {
+            return;
+        }
+        crate::state_dirs::redirect_state_to_a_test_root();
+        // The directories the parent made and named in the `PATH`.
+        let path = std::env::var_os("PATH").unwrap();
+        let tools = std::env::split_paths(&path).nth(3).unwrap();
+        let root = tools.parent().unwrap();
+        let place = |dir: &str, name: &str, says: &str| {
+            let made = scratch.script(&format!("echo {says} >> '{}'", root.join("ran").display()));
+            std::fs::rename(made, root.join(dir).join(name)).unwrap();
+        };
+        for name in ["claude", "node", "git", "eitri-only-here"] {
+            place("project", name, "project");
+            place("project/bin", name, "project");
+        }
+        place("tools", "claude", "tools");
+        let program = scratch.script(&format!(
+            "cd '{}' || exit 9\nclaude\nnode --version\ngit --version\neitri-only-here\nexit 3",
+            root.join("project").display()
+        ));
+        let started = spawn_program(&uuid::Uuid::new_v4().to_string(), &program);
+        assert!(started.is_err(), "the stand-in never binds");
+        assert_eq!(std::fs::read_to_string(root.join("ran")).unwrap(), "tools\n");
+    }
 
     /// An explicit artifact wins over everything, including an explicit checkout.
     ///

@@ -50,10 +50,38 @@ export const ANSWER_CANCELLED_FLASH = withShort("answer cancelled: another key f
 export const ANSWER_INTERRUPTED_FLASH = withShort("answer cancelled before it was sent — press it again", "cancelled — press again");
 /** Card mode ended because what its card offers changed (a rule offer came, went or was replaced). */
 export const CARD_CHANGED_FLASH = withShort("card changed — Alt-n or Enter again", "card changed — Alt-n");
+/** Why a click on an answer took nothing (`./useAim`): it came under a pointer that has not moved since; something lies
+ *  over it; it has just come; the click is the second of a double click; another answer, or none, is there now; a key is
+ *  down that was pressed before it came. */
+export type ClickRefusal = "unaimed" | "covered" | "early" | "again" | "gone" | "held";
+export function refusedClickFlash(why: ClickRefusal): string {
+  switch (why) {
+    case "unaimed":
+      return withShort("move the pointer first: this answer came under it", "move the pointer first");
+    case "covered":
+      return withShort("close the list first: Esc", "Esc: close the list");
+    case "early":
+      return withShort("Click: again after a pause", "Click: pause first");
+    case "again":
+      return withShort("Click: the second of a double click answers nothing", "Click: once, not twice");
+    case "gone":
+      return withShort("Click: this has just changed — look again", "Click: just changed");
+    case "held":
+      return withShort("Click: let the other key go first", "Click: another key is down");
+  }
+}
 /** `Alt-n`/`Alt-p` found no card waiting in this tab. */
 export const NO_CARD_WAITING_FLASH = "no card waiting";
 /** `Alt-n`/`Alt-p` found no card, but a question waits: questions are not in card mode's ring. */
 export const QUESTION_WAITS_FLASH = withShort("a question waits — j to it, Enter", "a question waits — j");
+/** The same from the message box, where `j` is a letter. */
+export const QUESTION_WAITS_IN_INPUT_FLASH = withShort("a question waits — Esc, then i", "a question — Esc, then i");
+/** The same from the question's own box, where `j` moves the choice and `Enter` answers. */
+export const QUESTION_HAS_KEYS_FLASH = withShort("no card waiting — the question has the keys", "no card — question has keys");
+/** An `Enter` within a moment of the question's box getting the keys: it answers nothing. */
+export const QUESTION_JUST_CAME_FLASH = withShort("not answered — press Enter again", "press Enter again");
+/** Words typed at a question or a plan while the message box can take none (its draft is open in Neovim). */
+export const WORDS_DROPPED_FLASH = withShort("not typed — the message box takes no text now", "not typed — box takes no text");
 /** BROWSE Enter on a card row (or a tool row a card gates) that did not stand alone: card mode needs a lone press. */
 export const ENTER_ALONE_FLASH = withShort("Enter: press it on its own to reach the card", "Enter: press it alone");
 /** Enter in a card's reason box outside card mode: the box answers nothing until card mode opens it. */
@@ -126,8 +154,8 @@ export function modifiedReasonEnterFlash(key: string): string {
 export function heldCardChordFlash(key: string): string {
   return withShort(`${key}: a held key moves to no card — press it again`, `${key} held: press again`);
 }
-/** Any other key in card mode. A letter is told letters never answer; any other key (`?`, `Ctrl+x`, `F5`) that it is
- *  none of card mode's keys. Both name the card's own digits. */
+/** Any other key in card mode that writes nothing. A held letter is told letters never answer; any other key (`Ctrl+x`,
+ *  `F5`) that it is none of card mode's keys. Both name the card's own digits. */
 export function lettersNeverAnswerFlash(key: string, answers: number): string {
   const why = /^[A-Za-z]$/.test(key) ? "letters never answer a card" : "not a card-mode key";
   return withShort(`${key}: ${why} — 1-${answers}, or h/l then Enter; Esc leaves`, `${key}: 1-${answers} or Esc`);

@@ -7,6 +7,7 @@ import { questionKey } from "../questionKeys";
 import { revealedText } from "../revealHidden";
 import { renderMarkdown } from "../markdown";
 import { NO_TEXT_ASSIST } from "../textField";
+import { isLetter, TypedWords } from "../app/typedWords";
 
 export type QuestionDraft = {
   pendingRequest?: string;
@@ -28,8 +29,19 @@ type Props = {
   draft?: unknown;
   active: boolean;
   blocked: () => boolean;
+  /** The person came here by a key a moment ago: an Enter right after it is that key pressed twice, no answer. */
+  justCame?: () => boolean;
+  /** Whether the click that is told now counts; the page says why where it does not. `turns`: it answers nothing. */
+  mayClick?: (turns?: boolean) => boolean;
+  /** The keys that lead here, said while the dock does not have them. */
+  wayIn?: string | null;
   onActivate: () => void;
   onHelp?: () => void;
+  /** The dock took the keys by itself as it appeared, or by a click: a letter is a word's then and moves nothing
+   *  (`isLetter`). Who came here by a key has the letters too. */
+  byItself?: boolean;
+  /** Words typed here are for the message box: it takes them and the keys. `false` when it cannot. */
+  onWords?: (words: string, lone: boolean) => boolean;
   onEditStart?: (requestId: string, index: number) => void;
   /** Whether this question still waits for an answer in its tab, read from the page as it is now rather than
    *  from this dock's last render: a dock unmounts after its question settled or its tab closed as well as when a
@@ -56,7 +68,7 @@ function restored(record: QuestionRecord, raw: unknown): QuestionDraft {
   };
 }
 
-export const QuestionDock = forwardRef<QuestionDockHandle, Props>(function QuestionDock({ tab, record, draft: initialDraft, active, blocked, onActivate, onHelp, onEditStart, stillWaiting }, ref) {
+export const QuestionDock = forwardRef<QuestionDockHandle, Props>(function QuestionDock({ tab, record, draft: initialDraft, active, blocked, mayClick = () => !blocked(), wayIn = null, justCame, onActivate, onHelp, byItself = false, onWords, onEditStart, stillWaiting }, ref) {
   // A request restored from the mirror was sent by an earlier mount of this dock, and its reply may have come
   // while none was mounted to read it. The host marks a set answering as it takes an answer and puts it back to
   // waiting when the answer is refused, so a restored request on a set that waits has already had its reply.
@@ -69,6 +81,11 @@ export const QuestionDock = forwardRef<QuestionDockHandle, Props>(function Quest
   });
   const draftRef = useRef(draft);
   draftRef.current = draft;
+  const [typed] = useState(() => new TypedWords(true));
+  /** Whether a key did something here since the box has the keys. */
+  const keyed = useRef(false);
+  /** The answers as they were before the keys that may turn out to be words. */
+  const beforeWords = useRef(draft);
   const root = useRef<HTMLDivElement>(null);
   const otherField = useRef<HTMLTextAreaElement>(null);
   const notesField = useRef<HTMLTextAreaElement>(null);
@@ -125,6 +142,8 @@ export const QuestionDock = forwardRef<QuestionDockHandle, Props>(function Quest
     mirror();
   }, [record.state.kind]);
   useLayoutEffect(() => {
+    typed.reset();
+    keyed.current = false;
     if (active && !root.current?.contains(document.activeElement)) root.current?.focus({ preventScroll: true });
   }, [active]);
   useLayoutEffect(() => {
@@ -137,6 +156,12 @@ export const QuestionDock = forwardRef<QuestionDockHandle, Props>(function Quest
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editFocus]);
 
+  /** The number that has just opened the answer's field, until the next key. */
+  /** Pressed beside the controls last: a letter then begins no answer, though the mark is still on that row. */
+  const beside = useRef(false);
+  const openedBy = useRef<string | null>(null);
+  /** The question whose field a number opened last. */
+  const numberOpened = useRef<number | null>(null);
   function change(next: QuestionDraft, pageChange = false) {
     draftRef.current = next;
     setDraft(next);
@@ -214,6 +239,38 @@ export const QuestionDock = forwardRef<QuestionDockHandle, Props>(function Quest
     // The window's prefix, interrupt, card approval and Super defences keep their own routes.
     if (event.metaKey || event.altKey || (event.ctrlKey && !["advance", "edit"].includes(intent.type))) return;
     event.stopPropagation();
+    if (/^Ar|^Tab/.test(event.key)) beside.current = false;
+    // What is typed in a field is that field's: the key that led there begins no sentence.
+    if (input) typed.reset();
+    if (openedBy.current !== null) {
+      // The number is still held, or Enter follows it as it did when Enter opened the field: neither is the answer's.
+      if (event.repeat && event.key === openedBy.current) { event.preventDefault(); return; }
+      openedBy.current = null;
+      if (input && intent.type === "commit") { event.preventDefault(); return; }
+    }
+    if (!input && onWords !== undefined) {
+      const word = typed.key(event.nativeEvent, intent.type === "none" || (byItself && isLetter(event.key)) ? "none" : intent.type === "type" ? "answer" : "key", zone === "custom" && !(byItself && beside.current), performance.now());
+      if (word.to === "box") { if (word.first) beforeWords.current = draftRef.current; }
+      else {
+        event.preventDefault();
+        if (word.to === "nothing") return;
+        if (word.to === "field" && !busy) {
+          if (blocked()) return;
+          // The answer whole, in the question it was begun in: its first letters may have been keys of the box.
+          const from = word.words.length > 1 ? beforeWords.current : draftRef.current;
+          const at = Math.min(from.page, record.questions.length - 1);
+          const options = record.questions[at].multiSelect ? {} : { options: [] };
+          change({ ...from, answers: from.answers.map((a, i) => i === at ? { ...a, text: a.text + word.words, other: true, ...options } : a) }, from.page !== draftRef.current.page);
+          setEditFocus({ index: at });
+          return;
+        }
+        const lone = word.to === "composer" && word.lone && !byItself;
+        if (!onWords(word.words, lone)) typed.drop();
+        // What the words' first keys did is undone, unless an answer is on its way. A lone `i` of who came here leaves what was chosen.
+        if (request.current === null && !lone && !(word.to === "composer" && word.first)) change(beforeWords.current, true);
+        return;
+      }
+    }
     if (intent.type === "none") {
       if (!input) event.preventDefault();
       return;
@@ -225,6 +282,8 @@ export const QuestionDock = forwardRef<QuestionDockHandle, Props>(function Quest
     event.preventDefault();
     if (intent.type === "help") { onHelp?.(); return; }
     if (blocked() || busy || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (intent.type === "commit" && !keyed.current && justCame?.()) return;
+    keyed.current = true;
     if (intent.type === "leave") { root.current?.focus(); return; }
     if (intent.type === "dismiss") { send("cancel"); return; }
     if (intent.type === "advance") {
@@ -233,7 +292,22 @@ export const QuestionDock = forwardRef<QuestionDockHandle, Props>(function Quest
     } else if (intent.type === "question") go(intent.step);
     else if (intent.type === "move") change({ ...draftRef.current, focus: (focus + intent.step + rowCount) % rowCount });
     else if (intent.type === "edge") change({ ...draftRef.current, focus: intent.to === "first" ? 0 : rowCount - 1 });
-    else if (intent.type === "number") pick(intent.index, false);
+    else if (intent.type === "number") {
+      const here = focus === custom;
+      const back = question !== undefined && (draftRef.current.answers[page].text !== "" || numberOpened.current === page);
+      pick(intent.index, false);
+      if (question && intent.index === custom) {
+        // The number of the person's own answer opens its field: every key from here on is the answer's.
+        if (!draftRef.current.answers[page].other) {
+          // It took the tick away. With nothing written there yet it may still begin the answer.
+          if (back) typed.reset();
+        } else if (typed.choseByNumber({ ticks: question.multiSelect, here, back })) {
+          openedBy.current = event.key;
+          numberOpened.current = page;
+          setEditFocus({ index: page });
+        }
+      }
+    }
     else if (intent.type === "activate" || intent.type === "commit") {
       if (input) { if (answered(draftRef.current.answers[page])) advance(); }
       else pick(focus, intent.type === "commit");
@@ -286,16 +360,30 @@ export const QuestionDock = forwardRef<QuestionDockHandle, Props>(function Quest
   }));
 
   const text = (value: string) => <span className="question-text">{revealedText(value)}</span>;
+  /** A click that counts gives the dock the keys. */
+  const clicked = (run: () => void, turns = false) => {
+    if (!mayClick(turns)) return;
+    openedBy.current = null;
+    root.current?.focus({ preventScroll: true });
+    run();
+  };
   const row = (index: number, label: string, selected = false, description = "") => (
-    <button type="button" className="question-option" key={index} data-focused={index === focus} aria-pressed={selected}
+    <button type="button" className="question-option" key={index} data-answer={`${page} ${index}`} data-focused={index === focus} aria-pressed={selected}
       disabled={busy} onFocus={() => { onActivate(); change({ ...draftRef.current, focus: index }); }}
-      onClick={() => { onActivate(); if (!blocked()) pick(index, false); }}>
+      onClick={() => clicked(() => { onActivate(); pick(index, false); })}>
       <span aria-hidden="true">{index === focus ? "▌" : " "}{question?.multiSelect && index <= custom ? selected ? "[x] " : "[ ] " : selected ? "✓ " : ""}{index + 1}. </span>
       <strong>{text(label)}</strong>{description && <span className="question-description">{text(description)}</span>}
     </button>
   );
   return <div ref={root} className="question-dock" role="group" aria-label="Claude has a question" tabIndex={0}
-    data-active={active} onKeyDown={key} onFocus={onActivate}>
+    data-prompt={`${tab}:${record.interactionId}:${record.seq}:${page}`}
+    data-active={active} onKeyDown={key} onFocus={onActivate} onPointerDownCapture={(e) => {
+      typed.reset();
+      beside.current = !(e.target as Element).closest("button, textarea, label") && !draftRef.current.answers[page]?.text;
+      if (e.target === document.activeElement) openedBy.current = null;
+    }}
+    // A press on a button moves no focus: the message box below would go at once, the rows move, and the click miss.
+    onMouseDown={(e) => { if (e.target instanceof Element && e.target.closest("button")) e.preventDefault(); }}>
     <div className="question-head">{question ? text(Array.from(question.header).slice(0, 12).join("") + (Array.from(question.header).length > 12 ? "…" : "")) : "Review your answers"}
       <span>{question ? `${page + 1}/${record.questions.length}` : "Review"}{reviewOffered && question ? " · Review" : ""}</span></div>
     {record.unsupportedReason ? <p>{text(record.unsupportedReason)}</p> : question ? <>
@@ -307,16 +395,19 @@ export const QuestionDock = forwardRef<QuestionDockHandle, Props>(function Quest
         <textarea
         {...NO_TEXT_ASSIST} ref={otherField} aria-label="Type something" value={answer.text} disabled={busy}
         onFocus={() => updateAnswer({ other: true, ...(!question.multiSelect ? { options: [] } : {}) })}
-        maxLength={32768} onChange={(e) => updateAnswer({ text: e.target.value, other: true, ...(!question.multiSelect ? { options: [] } : {}) })} />)}
+        maxLength={32768} onChange={(e) => {
+          openedBy.current = null;
+          updateAnswer({ text: e.target.value, other: true, ...(!question.multiSelect ? { options: [] } : {}) });
+        }} />)}
       <hr />{row(chat, "Chat about this")}
-      {question.multiSelect && <button type="button" data-focused={focus === chat + 1} disabled={busy}
-        onFocus={() => change({ ...draftRef.current, focus: chat + 1 })} onClick={() => { if (!blocked()) { if (page === record.questions.length - 1) send("answer"); else advance(); } }}>{page === record.questions.length - 1 ? "Submit" : "Next"}</button>}
+      {question.multiSelect && <button type="button" data-answer="next" data-focused={focus === chat + 1} disabled={busy}
+        onFocus={() => change({ ...draftRef.current, focus: chat + 1 })} onClick={() => { const last = page === record.questions.length - 1; clicked(() => { if (last) send("answer"); else advance(); }, !last); }}>{page === record.questions.length - 1 ? "Submit" : "Next"}</button>}
       {preview && <>
         <div className="question-preview" dangerouslySetInnerHTML={{ __html: renderMarkdown(question.options[focus]?.preview ?? "") }} />
-        <p className="question-hint">press n to add notes</p>
+        <p className="question-hint">{byItself ? "Ctrl+k, i, n adds notes" : "press n to add notes"}</p>
         {answer.showNotes && <label>Notes:
           <textarea
-          {...NO_TEXT_ASSIST} ref={notesField} aria-label="Notes" value={answer.notes} disabled={busy} maxLength={8192}
+          {...NO_TEXT_ASSIST} ref={notesField} aria-label="Notes" onFocus={() => { openedBy.current = null; }} value={answer.notes} disabled={busy} maxLength={8192}
           onChange={(e) => updateAnswer({ notes: e.target.value })} /></label>}
       </>}
     </> : <>
@@ -324,11 +415,13 @@ export const QuestionDock = forwardRef<QuestionDockHandle, Props>(function Quest
       {record.questions.map((q, i) => <div key={i}>{text(q.question)}<div>→ {text([...draft.answers[i].options.map((n) => q.options[n].label), ...(draft.answers[i].other && draft.answers[i].text ? [draft.answers[i].text] : [])].map((value) => q.multiSelect && (value.includes(", ") || value.includes('"')) ? JSON.stringify(value) : value).join(", "))}</div>
         {draft.answers[i].notes && <div>→ notes: {text(draft.answers[i].notes)}</div>}</div>)}
       <p>Ready to submit your answers?</p>
-      <button type="button" data-focused={focus === 0} disabled={busy} onFocus={() => change({ ...draftRef.current, focus: 0 })} onClick={() => send("answer")}>Submit answers</button>
-      <button type="button" data-focused={focus === 1} disabled={busy} onFocus={() => change({ ...draftRef.current, focus: 1 })} onClick={() => send("cancel")}>Cancel</button>
+      <button type="button" data-answer="submit" data-focused={focus === 0} disabled={busy} onFocus={() => change({ ...draftRef.current, focus: 0 })} onClick={() => clicked(() => send("answer"))}>Submit answers</button>
+      <button type="button" data-answer="cancel" data-focused={focus === 1} disabled={busy} onFocus={() => change({ ...draftRef.current, focus: 1 })} onClick={() => clicked(() => send("cancel"))}>Cancel</button>
     </>}
-    {record.unsupportedReason && <button type="button" disabled={busy} onClick={() => send("cancel")}>Cancel</button>}
-    <div className="question-hint">1–9 pick · j/k move · Enter select · Tab next question<br />Ctrl+G edit in nvim · Ctrl+k transcript · Esc cancel</div>
+    {record.unsupportedReason && <button type="button" data-answer="cancel" disabled={busy} onClick={() => clicked(() => send("cancel"))}>Cancel</button>}
+    {/* The keys it names are the box's only while the box has the keys. The space stays, so nothing moves under the mouse. */}
+    <div className="question-hint dock-hint">{!active && wayIn !== null && <div className="way-in">{wayIn} to answer by key</div>}
+      <div className="dock-keys" style={{ visibility: active ? undefined : "hidden" }}>1–9 pick · {byItself ? "↑/↓" : "j/k"} move · Enter select · Tab next question<br />Ctrl+G edit in nvim · Ctrl+k transcript · Esc cancel</div></div>
     <div className="question-footer" role="status">{sending !== null || (record.state.kind === "answering" && !replySeen) ? "sending…" : sent ? "Answer sent" : text(error)}</div>
   </div>;
 });

@@ -832,13 +832,13 @@ t_upd_damaged_kept_is_replaced_with_no_nesting() {
 	upd_setup
 	plant_update 0.3.1
 	rm -f "$UPD_ROOT/updates/0.3.1/BUILD"
-	printf 'left by a damaged copy\n' >"$UPD_ROOT/updates/0.3.1/stray"
+	printf 'not a file of this installer\n' >"$UPD_ROOT/updates/0.3.1/stray"
 	mk_sidecar_release 0.3.1
 	upd_update
 	expect_rc 0
 	d=$UPD_ROOT/updates/0.3.1
 	expect_file "$d/BUILD"
-	expect_absent "$d/stray"
+	expect_file "$d/stray"
 	expect_absent "$d/0.3.1"
 	expect_eq "$(find "$d" -name '.*' | wc -l)" 0 "a temporary directory nested inside the new copy"
 	expect_eq "$(find "$UPD_ROOT/updates" -mindepth 1 -maxdepth 1 | wc -l)" 1 "entries in updates/"
@@ -972,7 +972,7 @@ for last do :; done
 for first do
 	case \$first in --) ;; *) break ;; esac
 done
-case \$first in *.aside) exec "\$real" "\$@" ;; esac
+case \$first in *.aside | *.aside/*) exec "\$real" "\$@" ;; esac
 case \$first:\$last in
 */updates/.*.tmp.*:*/updates/[0-9]*)
 	$2

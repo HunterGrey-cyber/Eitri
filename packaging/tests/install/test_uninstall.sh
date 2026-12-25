@@ -319,9 +319,11 @@ t_uninstall_dry_run() {
 	expect_rc 0
 	expect_eq "$(snap "$TH")" "$before" "the home after a dry-run uninstall"
 	for p in "$TH/.local/lib/eitri" "$TH/.local/bin/eitri" "$(data_of)/applications/cn.huntergrey.eitri.desktop" \
-		"$(data_of)/licenses/eitri" "$(data_of)/eitri/nvim" "$(data_of)/eitri/sidecar/aaaaaaa" \
-		"$TH/.cache/eitri/sidecar-build" "$TH/.config/eitri" "$TH/.local/state/eitri"; do
+		"$(data_of)/eitri/nvim/0.11.4" "$TH/.cache/eitri/sidecar-build" "$TH/.config/eitri" "$TH/.local/state/eitri"; do
 		expect_out "would run: 'rm' '-rf' '--' '$p'"
+	done
+	for p in "$(data_of)/licenses/eitri" "$(data_of)/eitri/nvim" "$(data_of)/eitri/sidecar/aaaaaaa"; do
+		expect_out "would remove Eitri's own files from $p, and the directory unless something else is in it"
 	done
 	expect_out 'dry run: nothing was changed'
 }
@@ -430,7 +432,7 @@ t_uninstall_symlinked_sidecar_root() {
 	# followed, the same rule $NV_DATA/eitri's own link already holds to.
 	rm "$(data_of)/eitri/sidecar"
 	mkdir -p "$T/elsewhere/sidecar/aaaaaaa"
-	echo mine >"$T/elsewhere/sidecar/aaaaaaa/keep"
+	echo binary >"$T/elsewhere/sidecar/aaaaaaa/verdandi-claude-sidecar"
 	ln -s "$T/elsewhere/sidecar" "$(data_of)/eitri/sidecar"
 	inst -- --uninstall
 	expect_rc 0
@@ -443,7 +445,6 @@ populate_updates() {
 	UROOT=$(data_of)/eitri/sidecar
 	mkdir -p "$UROOT/updates/0.3.0" "$UROOT/updates/0.3.1"
 	echo binary >"$UROOT/updates/0.3.0/verdandi-claude-sidecar"
-	echo mine >"$UROOT/updates/notes"
 	printf 'version=0.3.0\n' >"$UROOT/selected"
 	printf 'version=0.3.1\n' >"$UROOT/.selected.tmp.4242"
 }

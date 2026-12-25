@@ -375,6 +375,7 @@ fn show(
         .user_content_manager(&content)
         .default_content_security_policy(document.csp())
         .build();
+    crate::page_primary::guard(&view);
     view.connect_create(|_, _| None);
     let initial = Cell::new(true);
     view.connect_decide_policy(move |_, decision, kind| {

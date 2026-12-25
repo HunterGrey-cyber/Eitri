@@ -1179,6 +1179,7 @@ impl PluginPanels {
                         if let Some(clock) = &gesture {
                             plugin_page::observe_gestures(&view, clock.clone());
                         }
+                        crate::page_primary::guard(&view);
                         slot_widget.set_page(&view);
                         install_crash_recovery_into(
                             &view,

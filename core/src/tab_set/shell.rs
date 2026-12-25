@@ -5,7 +5,10 @@
 //! does. A queue item is a line only if [`TabSet::queue_shell_line`] made it, which only the composer's Enter
 //! reaches. Everything else that starts with `!`, from anywhere, is text.
 
-use super::{wall_clock_ms, BackendError, Flush, Queued, Tab, TabId, TabSet, SHELL_LINES_REMOTE_UNAVAILABLE};
+use super::{
+    wall_clock_ms, AwaitingTrust, BackendError, DeferredStart, Flush, Queued, Tab, TabBackend, TabId, TabSet,
+    SHELL_LINES_REMOTE_UNAVAILABLE,
+};
 use crate::shell_line::{self, wire, Ending};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -14,6 +17,17 @@ use std::path::PathBuf;
 pub fn shell_command(text: &str) -> Option<&str> {
     let command = text.strip_prefix('!')?.trim();
     (!command.is_empty()).then_some(command)
+}
+
+/// Texts joined into one draft, `between` them, in order, except that a `!` line never leads words typed as a prompt:
+/// Enter would run the whole draft as the line. Texts that begin with one and hold such words are put with the words
+/// first and the lines after, each kind in its own order. The page's `mergeTaken` follows the same rule.
+pub fn join_draft(parts: Vec<String>, between: &str) -> String {
+    if parts.first().is_some_and(|part| !part.starts_with('!')) {
+        return parts.join(between);
+    }
+    let (lines, words): (Vec<String>, Vec<String>) = parts.into_iter().partition(|part| part.starts_with('!'));
+    words.into_iter().chain(lines).collect::<Vec<_>>().join(between)
 }
 
 #[derive(Default)]
@@ -28,7 +42,8 @@ pub struct ShellEnded {
     pub tab: TabId,
     /// The turn telling the agent, when one went out now. A busy agent gets it at its turn's end.
     pub flush: Option<Flush>,
-    /// A line the person stopped, or that could not start: it goes back in the box.
+    /// A line the person stopped, or that could not start: it goes back in the box if that is empty, and is in the
+    /// prompt history either way.
     pub put_back: Option<String>,
 }
 
@@ -58,6 +73,21 @@ impl TabSet {
     /// Whether a `!` line of `id` is running.
     pub fn shell_line_runs(&self, id: TabId) -> bool {
         self.shells.running.contains_key(&id.0)
+    }
+
+    /// Whether a `!` line of `id` waits to run, in its queue or as the first message behind the trust question: its
+    /// mark is this window's, so the tab stays here until it has run or been taken back.
+    pub fn shell_line_waits(&self, id: TabId) -> bool {
+        self.get(id).is_some_and(|tab| {
+            let first = match &tab.backend {
+                TabBackend::AwaitingTrust(AwaitingTrust {
+                    start: DeferredStart::FirstSend { first_turn, .. },
+                    ..
+                }) => first_turn.shell_line,
+                _ => false,
+            };
+            first || tab.session.queue.iter().any(|q| q.shell_line)
+        })
     }
 
     /// Stops `id`'s running line. False when it has none. Never waits: [`TabSet::poll_shell_lines`] reports it.

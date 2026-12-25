@@ -266,7 +266,7 @@ pub(super) fn return_first_message(
     let draft = if typed_since.is_empty() {
         first_turn.typed.clone()
     } else {
-        format!("{}\n{typed_since}", first_turn.typed)
+        eitri_core::tab_set::join_draft(vec![first_turn.typed.clone(), typed_since], "\n")
     };
     state.tabs.set_draft(tab, &draft);
     // The refusal to the page that sent the message, which reports it with its text if it no longer
@@ -1661,6 +1661,25 @@ mod tests {
             "it names the refusal it follows, so the page can skip it"
         );
         assert_eq!(state.borrow().tabs.get(tab).unwrap().draft(), "hello\nand more");
+    }
+
+    /// A first `!` line put off comes back after the words typed since: ahead of them, Enter would run them with it.
+    #[test]
+    fn a_put_off_first_bang_line_never_leads_what_was_typed_since() {
+        let (state, fx) = trust_panel("trust-escape-bang-typed-since");
+        fx.write(PROJECT_SETTINGS, &session_start_hook("touch /tmp/never"));
+        let tab = state.borrow().tabs.active();
+        gate_start(&mut state.borrow_mut(), tab, first_send("r1", "!sleep 60")).unwrap();
+        let prompt = next_prompt(&state);
+        state.borrow_mut().tabs.set_draft(tab, "make clean");
+        drop(cancel_trust_question(
+            &mut state.borrow_mut(),
+            "c1",
+            tab,
+            prompt.nonce,
+            ViewId::BASE,
+        ));
+        assert_eq!(state.borrow().tabs.get(tab).unwrap().draft(), "make clean\n!sleep 60");
     }
 
     /// `Escape` on the question for a first message: the tab is empty again and the message is back in

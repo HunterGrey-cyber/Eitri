@@ -132,7 +132,7 @@ pub(super) fn tick_send(
         if let (Some(text), Some(view)) = (ended.put_back, state.page_of(tab)) {
             out.send(
                 view,
-                eitri_core::agent_bridge::serialize_queue_taken_for_js(tab, &[text]),
+                eitri_core::agent_bridge::serialize_shell_put_back_for_js(tab, &text),
             );
         }
     }

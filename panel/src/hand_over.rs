@@ -525,6 +525,33 @@ mod tests {
         shut_tabs(&state);
     }
 
+    /// Closed for a hand-over, the tab would take its running `!` line with it: the ask is refused, and so is a release
+    /// the line began after. Both carry the words the window shows.
+    #[test]
+    fn a_running_bang_line_keeps_the_tab_and_says_so() {
+        let (state, dir, answers) = panel("hand-over-shell-line", &["s-1"]);
+        let (tab, _provider) = live_tab(&state, &dir, "s-1");
+        {
+            let mut s = state.borrow_mut();
+            s.tabs.pump(&dir, true);
+            s.tabs.queue_shell_line(tab, "!sleep 20", 1).unwrap();
+            assert!(s.tabs.flush_queue(tab).expect("an idle tab starts it").outcome.is_ok());
+        }
+        let refused = facts(&state.borrow(), tab);
+        assert!(
+            matches!(&refused, Err(why) if why.contains("`!` line is running")),
+            "{refused:?}"
+        );
+        released(&state, "s-1");
+        let said = answers_of(&answers);
+        assert!(
+            matches!(&said[..], [TabAnswer::Kept { why, .. }] if why.contains("`!` line is running")),
+            "{said:?}"
+        );
+        assert!(state.borrow().tabs.shell_line_runs(tab), "the line goes on");
+        shut_tabs(&state);
+    }
+
     #[test]
     fn a_tab_waiting_for_the_trust_question_holds_on_to_its_window() {
         let (state, _dir, _answers) = panel("hand-over-trust", &[]);

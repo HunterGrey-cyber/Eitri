@@ -221,6 +221,29 @@ describe("the trust question", () => {
     expect(requests("trust_answer")).toHaveLength(1);
   });
 
+  it.each(["hint_end", "hint_land"])("the end of a HINT over it (%s) restarts the wait: its Esc and labels are no keydown here", (kind) => {
+    for (const key of ["y", "n"]) {
+      posted = [];
+      const { container, unmount } = asked();
+      wait(5000);
+      dispatch({ kind: "hint_collect", sessionId: 7 });
+      dispatch({ kind: "hint_show", sessionId: 7, labels: ["a", "s"] });
+      // A HINT puts the question away, and Rust asks again at once.
+      dispatch(trustPrompt({ nonce: 18 }));
+      wait(2000);
+      dispatch({ kind, sessionId: 7, index: 99 });
+      expect(prompt(container)).not.toBeNull();
+      wait(50);
+      press(container, key);
+      expect(requests("trust_answer"), key).toEqual([]);
+      expect(promptLine(container)).toBe("trust? y/n · wait a moment, then y or n");
+      wait(TYPING_GUARD_MS + 50);
+      press(container, key);
+      expect(requests("trust_answer"), key).toHaveLength(1);
+      unmount();
+    }
+  });
+
   it("y_and_n_inside_the_typing_guard_post_nothing", () => {
     const { container } = asked();
     for (const key of ["y", "n"]) {

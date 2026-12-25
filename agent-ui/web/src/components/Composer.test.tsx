@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, getByRole, render } from "@testing-library/react";
-import { Composer, CTRL_X_CHORD_MS, CTRL_X_SHOWCMD } from "./Composer";
+import { Composer, CTRL_X_CHORD_MS, CTRL_X_SHOWCMD, STOPPED_LINE_IN_HISTORY } from "./Composer";
 import { CTRL_X_ONLY_ENTER_FLASH } from "../app/flashes";
 import { COMPOSER_CHORDS } from "../composerKeys";
 import { resolveKey } from "../keymap";
@@ -377,6 +377,35 @@ describe("Composer's caret on entering INPUT", () => {
   });
 });
 
+describe("a press on the frame's own room", () => {
+  it("leaves the caret where it was, nothing selected, and one on what stands in the frame, or with another button, is not taken", () => {
+    const { container } = renderComposer({ mode: "input", restoredDraft: { text: "half a", seq: 1 } });
+    const frame = container.querySelector<HTMLElement>(".composer")!;
+    const field = container.querySelector("textarea")!;
+    field.focus();
+    field.setSelectionRange(2, 4);
+    expect(fireEvent.mouseDown(frame, { button: 0 })).toBe(false);
+    expect(document.activeElement).toBe(field);
+    expect([field.selectionStart, field.selectionEnd]).toEqual([4, 4]);
+    expect(fireEvent.mouseDown(field, { button: 0 })).toBe(true);
+    expect(fireEvent.mouseDown(frame, { button: 2 })).toBe(true);
+  });
+  it("takes the row of images beside them, not an image", () => {
+    const items = [{ attachmentId: "a".repeat(32), name: "a.png", state: "ready" as const }];
+    const images = { items, pending: 0, imageInput: true, why: null, onFiles: vi.fn(), onRemove: vi.fn() };
+    const { container } = renderComposer({ mode: "input", images });
+    expect(fireEvent.mouseDown(container.querySelector(".attachment-chips")!, { button: 0 })).toBe(false);
+    expect(document.activeElement).toBe(container.querySelector("textarea"));
+    expect(fireEvent.mouseDown(container.querySelector(".attachment-chip")!, { button: 0 })).toBe(true);
+  });
+  it("asks for INPUT in BROWSE", () => {
+    const onModeChange = vi.fn();
+    const { container } = renderComposer({ mode: "browse", onModeChange });
+    fireEvent.mouseDown(container.querySelector(".composer")!, { button: 0 });
+    expect(onModeChange).toHaveBeenCalledWith("input");
+  });
+});
+
 describe("Composer in BROWSE", () => {
   it("shows the unsent draft, muted and cut to two lines, and how many are queued", () => {
     const { container } = renderComposer({
@@ -487,6 +516,28 @@ describe("Composer history and queue", () => {
     rerender({ queueTaken: { texts: ["a", "b"], seq: 1 }, onDraftChange });
     expect(textarea.value).toBe("a\n\nb\n\nnow");
     expect(onDraftChange).toHaveBeenLastCalledWith("a\n\nb\n\nnow");
+  });
+
+  it("takes a stopped ! line back only into an empty box, never joined to words typed since", () => {
+    const { container, textarea, rerender } = renderComposerWithRerender({});
+    fireEvent.change(textarea, { target: { value: "make clean" } });
+    rerender({ queueTaken: { texts: ["!sleep 60"], seq: 1, intoEmpty: true } });
+    expect(textarea.value).toBe("make clean");
+    expect(container.querySelector(".composer-slash-flash")!.textContent).toBe(STOPPED_LINE_IN_HISTORY);
+    cleanup();
+    const empty = renderComposerWithRerender({});
+    empty.rerender({ queueTaken: { texts: ["!sleep 60"], seq: 1, intoEmpty: true } });
+    expect(empty.textarea.value).toBe("!sleep 60");
+  });
+
+  it("a box mounted again on the same tab does not take the last queue_taken a second time", () => {
+    // The page model keeps the last one until a tab switch; `r` mounts a fresh box with the recovered draft.
+    const { textarea, rerender } = renderComposerWithRerender({ queueTaken: { texts: ["!sleep 60"], seq: 3, intoEmpty: true } });
+    expect(textarea.value).toBe("");
+    rerender({ queueTaken: { texts: ["!sleep 60"], seq: 3, intoEmpty: true } });
+    expect(textarea.value).toBe("");
+    rerender({ queueTaken: { texts: ["!sleep 60"], seq: 4, intoEmpty: true } });
+    expect(textarea.value).toBe("!sleep 60");
   });
 
   it("searches history on Ctrl+r and puts the match in the box without sending it", () => {

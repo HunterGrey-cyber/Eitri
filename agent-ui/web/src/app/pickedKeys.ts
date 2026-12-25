@@ -10,6 +10,12 @@ export function pickedKeyEvent(key: string): KeyboardEvent {
   return event;
 }
 
+/** Presses `key` on `el` as picked, and lets it go: a key never let go would count as held for good. */
+export function pressPickedKey(el: HTMLElement, key: string): void {
+  el.dispatchEvent(pickedKeyEvent(key));
+  el.dispatchEvent(new KeyboardEvent("keyup", { key, bubbles: true }));
+}
+
 /** Whether `event` came from [`pickedKeyEvent`]. */
 export function isPickedKey(event: Event): boolean {
   return picked.has(event);

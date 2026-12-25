@@ -1,5 +1,5 @@
 [English](INSTALL.md) | 简体中文
-<!-- translated-from: INSTALL.md sha256=aeb3c65d766715bc9261a326f935acb641b073edc381b5f4ba7a531d0975f442 -->
+<!-- translated-from: INSTALL.md sha256=7d29a41ec72d5e4afe310907d3558f7fe8e39174c1d8413020cad0f758400e28 -->
 
 # 安装 Eitri
 
@@ -139,6 +139,10 @@ sh install.sh --uninstall --purge    # 这两个也删掉
 你的设置就是 Eitri 读取设置的那个目录：`XDG_CONFIG_HOME` 非空且是绝对路径时是 `$XDG_CONFIG_HOME/eitri`，否则是 `~/.config/eitri`。`--purge` 从不删除 `EITRI_CONFIG_DIR` 指向的目录，因为那里可能还放着别的程序的设置；它会提示这一点，需要的话你自己删。
 
 这会删除安装脚本放在你主目录下的东西：程序、启动器、desktop 条目、图标、GNOME Shell 扩展、sidecar（包括你装过的更新）、私有 nvim 和下载缓存。你自己的 `nvim` 永远不会被动到。如果你启用过 GNOME Shell 扩展，先把它停用。
+
+你放进 `~/.local/share` 下 Eitri 文件夹里的文件会留下，那个文件夹也跟着留下。例外是私有 nvim 的版本文件夹，它整个删除；程序自己的文件夹和下载缓存也是整个删除。如果 `~/.local/share` 是指向别处的链接，那里的 Eitri 文件同样会删除，其他程序共用的东西保持原样。
+
+desktop 条目和图标只有和安装脚本写入时完全一样才会删除。你改过的，或者你为了覆盖软件包那份而自己放的，会留下，卸载时会列出它的路径。安装或升级时，这样的文件会在原处改名为 `<name>.bak-<date>`，再放上安装脚本自己的那份。
 
 它唯一留下的是 Ubuntu 上按用户安装的 AppArmor profile（`/etc/apparmor.d/eitri-user-<uid>`，见 [Ubuntu 23.10 及更新版本](#ubuntu-2310-and-later)）：那个文件属于 root，而卸载从不运行 `sudo`。卸载会打印卸载并删除它的两条 `sudo` 命令；想把 profile 清掉就运行它们。
 

@@ -1,5 +1,5 @@
 [English](known-issues.md) | 简体中文
-<!-- translated-from: known-issues.md sha256=f40c9258e25a3e5f9d0dab1122362c187066a6341042ec11573cc561cc5bdda1 -->
+<!-- translated-from: known-issues.md sha256=b089325352a23162043e7e8aff670f8eb4cd71327de7f0d04114c27c4eb2a236 -->
 
 # 已知问题与限制
 
@@ -142,7 +142,7 @@ agent 的一个回合结束后，在面板的 BROWSE 模式里按 `c`，会列�
 
 ## 稳定性
 
-0.4.1 是早期版本，还不稳定：会有粗糙的地方。0.x 期间 `init.lua` 的 API 和默认按键还可能改动。Eitri 在 Claude Code 2.1.302、2.1.311 和 2.1.322 上试过，其他版本还没有试过。欢迎反馈。
+0.4.2 是早期版本，还不稳定：会有粗糙的地方。0.x 期间 `init.lua` 的 API 和默认按键还可能改动。Eitri 在 Claude Code 2.1.302、2.1.311 和 2.1.322 上试过，其他版本还没有试过。欢迎反馈。
 
 ## 这里没有你遇到的问题？
 

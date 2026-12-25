@@ -1,4 +1,4 @@
-import { pickedKeyEvent } from "../app/pickedKeys";
+import { pressPickedKey } from "../app/pickedKeys";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import type { NavKeyDirection } from "../bridge";
@@ -153,7 +153,7 @@ export type EmptyTabProps = {
   /** Why its messages are held (the queue envelope's `note`). */
   queueNote?: string | null;
   onTakeBackQueue?: () => void;
-  queueTaken?: { texts: string[]; seq: number } | null;
+  queueTaken?: { texts: string[]; seq: number; intoEmpty?: boolean } | null;
   onHistoryPush?: (text: string) => void;
   onEditInNvim?: (text: string) => void;
   editingInNvim?: boolean;
@@ -984,7 +984,7 @@ export function EmptyTab(props: EmptyTabProps) {
           onPick={(key) => {
             const root = rootRef.current;
             root?.focus({ preventScroll: true });
-            root?.dispatchEvent(pickedKeyEvent(key));
+            if (root) pressPickedKey(root, key);
           }}
         />
       )}

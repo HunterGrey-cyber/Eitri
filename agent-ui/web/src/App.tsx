@@ -33,9 +33,14 @@ import {
   CTRL_Y_GONE_FLASH,
   ANSWER_CANCELLED_FLASH,
   NO_CARD_WAITING_FLASH,
+  QUESTION_HAS_KEYS_FLASH,
+  QUESTION_JUST_CAME_FLASH,
   QUESTION_WAITS_FLASH,
+  QUESTION_WAITS_IN_INPUT_FLASH,
+  WORDS_DROPPED_FLASH,
   ENTER_ALONE_FLASH,
   CARD_ANSWERED_ELSEWHERE_FLASH,
+  refusedClickFlash,
   CARD_WITHDRAWN_FLASH,
   COUNT_DROPPED_FLASH,
   BROKER_NO_REASON_FLASH,
@@ -69,6 +74,7 @@ import {
 import type { FrozenSnapshot, ArrivalPark } from "./app/rowScroll";
 import { landingInset } from "./promptHeader";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { flushSync } from "react-dom";
 import type { KeyboardEvent, SetStateAction } from "react";
 import { ProjectDirContext } from "./projectPath";
 import { dismissShownRootNote, initialPageModel, pageModel, shownRootNote, withoutHint } from "./page_model";
@@ -90,7 +96,7 @@ import { cardModeDelta, isPanelCommand, isPanelMotion, isPlainAnswerKey, operato
 import type { KeyLike, PanelCommandBinding, PanelMode, PendingPrefix, PluginKeysHelp, YankOperator } from "./keymap";
 import { advanceSequence, boxEntries, pendingEntries, YANK_PENDING_ENTRIES, sequenceTitle, startSequence, WHICH_KEY_DELAY_MS } from "./leader";
 import type { BoxEntry, SeqStep } from "./leader";
-import { isImeKey } from "./composerKeys";
+import { isImeKey, mergeTaken } from "./composerKeys";
 import { afterPaint } from "./afterPaint";
 import {
   ANSWERS_PLAIN,
@@ -106,9 +112,9 @@ import {
   noteArrival as noteCardArrival,
   notePaint,
 } from "./cardMode";
-import type { CardKey, CardModeState, CardOffer, CardOrigin, CardRef, KeyAnswerProof, PointerAnswerProof } from "./cardMode";
+import type { CardKey, CardModeState, CardOffer, CardOrigin, CardRef, DockChoice, KeyAnswerProof, PointerAnswerProof } from "./cardMode";
 import { bypassYesCounts, isModeCycleKey, isShiftTab, KeyClock, modeFixedMessage, modeKeyRoute } from "./modeKey";
-import { DEFAULT_MOTION_KEYS, heldKeyName, hintTypingFlash, isModifierKey, leaderTypingFlash, tableKeyTypingFlash, TYPE_HINT_FLASH, TYPING_GUARD_MS, TypingGuard } from "./typingGuard";
+import { DEFAULT_MOTION_KEYS, heldKeyName, hintTypingFlash, isModifierKey, leaderTypingFlash, tableKeyTypingFlash, TYPE_HINT_FLASH, TYPE_PAST_DOCK_FLASH, DOCK_AFTER_PAUSE_FLASH, TYPING_GUARD_MS, TypingGuard } from "./typingGuard";
 import {
   caretModelOf,
   compareCarets,
@@ -226,7 +232,9 @@ import { PanelErrorBoundary } from "./components/PanelErrorBoundary";
 import { RemoteEnroll } from "./RemoteEnroll";
 import { DeviceList } from "./DeviceList";
 import { RemoteDesk } from "./remoteDesk";
-import { pickedKeyEvent } from "./app/pickedKeys";
+import { useAim } from "./app/useAim";
+import { writes, SENTENCE_PAUSE_MS } from "./app/typedWords";
+import { isPickedKey, pressPickedKey } from "./app/pickedKeys";
 import type { SlashAction } from "./slashCommands";
 import { barePickerCommand, completionSource, settingCommand } from "./slashCommands";
 import { EFFORT_FROM_SETTINGS, effortPicker, modelPicker, parseEffortReply, parseModelReply, settingsChangedWords } from "./slashPicker";
@@ -263,6 +271,9 @@ function sameOffer(a: CardOffer, b: CardOffer): boolean {
 
 /** A path to open; a `gd` name lookup's answer also carries its definition's column and the units it counts in. */
 type DefinitionPath = PathRef & { expect?: string; source?: "lsp" | "text"; col?: number; unit?: ColumnUnit };
+
+/** Whether the message box is in use, while it is there to be typed in: text, images alone, or its history search. */
+const boxInUse = () => !!(document.querySelector<HTMLTextAreaElement>(".composer textarea")?.value || document.querySelector(".attachment-chip, .history-search"));
 
 export default function App() {
   /** Everything the envelope router decides (`./page_model`). `pageRef` is the latest model, written
@@ -449,9 +460,65 @@ export default function App() {
   const waitingPlan = waitingQuestion ? undefined : waitingPlanOf(state);
   // The digest too: a plan replayed under the same id with other text is a new arrival, guard and all.
   const planIdentity = waitingPlan ? `${activeTab?.id}:plan:${waitingPlan.interactionId}:${waitingPlan.planSha256}` : null;
-  /** Whichever dock has the composer's slot: while one does, INPUT is the dock's. */
+  /** The dock that waits above the composer: a question's or a plan's. */
   const dockIdentity = questionIdentity ?? planIdentity;
   const docked = dockIdentity !== null;
+  /** Which of the two the person last went to while this dock waited: the dock (`i`/`o`/`A` or Enter on its row in
+   *  BROWSE, a click in it) or the message box (words typed at the dock, `Ctrl+j`, a click). Until then the dock has
+   *  INPUT, unless it came over a draft or an open history search or while the message box was typed
+   *  in: the rest of that, and its Enter, are the box's. */
+  const [dockChoice, setDockChoice] = useState<DockChoice | null>(null);
+  const dockChosen = dockChoice !== null && dockChoice.dock === dockIdentity ? dockChoice.keys : null;
+  /** Letters are the dock's keys only for who went in by a key, until a click: after one they are as likely a reply. */
+  const dockByKey = dockChosen === "dock" && dockChoice?.byKey === true;
+  /** The dock's own field a click went into: the message box, drawn anew for INPUT, takes the focus for a moment. */
+  const dockField = useRef<HTMLTextAreaElement | null>(null);
+  /** 1 after a press of the mouse, 2 once characters followed it: letters are then as likely a message, and lead into no
+   *  question or plan. 0 again by Esc or `Ctrl+j`/`Ctrl+k`. */
+  const [pressed, setPressed] = useState(0);
+  /** When a key last led the person into a dock. */
+  const dockEnteredAt = useRef(-Infinity);
+  const boxTypedAt = useRef(-Infinity);
+  const dockCame = useRef({ dock: null as string | null, inSentence: false });
+  if (dockCame.current.dock !== dockIdentity) {
+    dockCame.current = { dock: dockIdentity, inSentence: performance.now() - boxTypedAt.current < SENTENCE_PAUSE_MS || boxInUse() };
+  }
+  const dockTakesInput = docked && (dockChosen ?? (dockCame.current.inSentence ? "box" : "dock")) === "dock";
+  const dockHasKeys = dockTakesInput && mode === "input";
+  function enterDock(byKey = false) {
+    if (dockIdentity === null || dockHasKeys) return;
+    // The person came here on purpose, so a key whose release never arrived (an input method keeps some) blocks nothing.
+    questionArrival.current.held.clear();
+    if (byKey) dockEnteredAt.current = performance.now();
+    const at = document.activeElement;
+    dockField.current = at instanceof HTMLTextAreaElement && at.closest(".question-dock, .plan-dock") ? at : null;
+    setComposerCaret("kept");
+    // The focus that follows calls this once more, not by a key.
+    setDockChoice((c) => ({ dock: dockIdentity, keys: "dock", byKey: byKey || (c?.dock === dockIdentity && c.byKey) }));
+    setMode("input");
+  }
+  /** INPUT for the message box, whatever waits. */
+  function enterBox() {
+    if (dockIdentity !== null) setDockChoice({ dock: dockIdentity, keys: "box" });
+    setMode("input");
+  }
+  const composerWordsRef = useRef<((words: string) => boolean) | null>(null);
+  /** Words typed at the dock: the message box takes them and the keys, now. An `i` on its own at a dock the person went
+   *  to by a key is the way into the box, as in BROWSE; else it is a word's. */
+  function wordsToBox(words: string, lone: boolean): boolean {
+    const composer = containerRef.current?.querySelector<HTMLElement>(".composer");
+    if (!composer) return false;
+    const { hidden } = composer;
+    // Shown first: a hidden field takes no focus.
+    composer.hidden = false;
+    if (composerWordsRef.current?.(lone && dockByKey ? "" : words) !== true) {
+      composer.hidden = hidden;
+      showFlash(WORDS_DROPPED_FLASH);
+      return false;
+    }
+    enterBox();
+    return true;
+  }
   function focusDock() {
     if (waitingQuestion) questionDock.current?.focus();
     else planDock.current?.focus();
@@ -463,37 +530,67 @@ export default function App() {
    *  this page's typing guard never sees, so it asks this instead. Judged for every keydown by the document-capture
    *  listener that dates keys (`onModeKey`); a pointer press ends it, so a click is judged by the dock's own guard. */
   const arrivalRunRef = useRef(false);
+  /* The click rule (`./app/useAim`). */
+  const clicks = useAim({
+    root: () => containerRef.current, waits: docked || allCards(state).length > 0, tab: activeTab?.id ?? null, say: showFlash,
+  });
+  /** Whether the click that is told now counts; the band says why where it does not. `turns`: it only goes to the next page. */
+  function takesClick(turns = false, held = false): boolean {
+    const why = clicks.refuses(turns) ?? (held ? "held" : null);
+    if (why !== null) showFlash(refusedClickFlash(why));
+    return why === null;
+  }
+  /** The same for an answer of the dock. A click that goes there on purpose lets go of a key whose release never arrived,
+   *  as `enterDock` does; one held as the dock took the keys by itself still blocks. */
+  function clickInDock(turns = false): boolean {
+    return takesClick(turns, dockHasKeys && questionBlocked());
+  }
   useEffect(() => {
-    const down = (e: globalThis.KeyboardEvent) => { questionHeld.current.add(e.code || e.key); };
+    const down = (e: globalThis.KeyboardEvent) => {
+      // A key an input method took may send no keyup, so it is not counted, and neither is what was down in its word.
+      if (!e.isComposing && e.keyCode !== 229) questionHeld.current.add(e.code || e.key);
+      if (e.target instanceof Element && e.target.closest(".composer") && !isModifierKey(e.key)) boxTypedAt.current = performance.now();
+    };
     const up = (e: globalThis.KeyboardEvent) => {
       questionHeld.current.delete(e.code || e.key);
       questionArrival.current.held.delete(e.code || e.key);
     };
     const blur = () => { questionHeld.current.clear(); questionArrival.current.held.clear(); };
-    const pointer = () => {
+    const pointer = (e: PointerEvent) => {
       arrivalRunRef.current = false;
+      setPressed(1);
+      if (!(e.target as Element).closest(".permission-card :is(button, input, textarea)")) endCardMode();
+      setDockChoice((c) => (c?.byKey ? { ...c, byKey: false } : c));
       if (editReturnRef.current?.resumed) editReturnRef.current = null;
     };
     window.addEventListener("keydown", down, true);
     window.addEventListener("keyup", up, true);
     window.addEventListener("blur", blur);
+    window.addEventListener("compositionend", blur, true);
     window.addEventListener("pointerdown", pointer, true);
     return () => {
       window.removeEventListener("keydown", down, true);
       window.removeEventListener("keyup", up, true);
       window.removeEventListener("blur", blur);
+      window.removeEventListener("compositionend", blur, true);
       window.removeEventListener("pointerdown", pointer, true);
     };
   }, []);
   useLayoutEffect(() => {
     const composer = containerRef.current?.querySelector<HTMLElement>(".composer");
-    if (composer) composer.hidden = dockIdentity !== null;
+    if (composer) composer.hidden = dockTakesInput;
+  }, [dockTakesInput, sessionStarted]);
+  const dockHadKeys = useRef(false);
+  useLayoutEffect(() => {
+    const had = dockHadKeys.current;
+    dockHadKeys.current = dockHasKeys;
     const previous = questionArrival.current.identity;
     if (previous === dockIdentity) return;
     questionArrival.current = { identity: dockIdentity, at: performance.now(), held: new Set(questionHeld.current) };
-    if (dockIdentity !== null && mode === "input") focusDock();
-    else if (previous !== null && dockIdentity === null && mode === "input") setComposerFocusRequest((n) => n + 1);
-  }, [dockIdentity, sessionStarted]);
+    if (dockHasKeys) focusDock();
+    // The dock with the keys is gone: they are the message box's.
+    else if (had && mode === "input") setComposerFocusRequest((n) => n + 1);
+  }, [dockIdentity, dockHasKeys]);
   function questionBlocked() {
     return performance.now() - questionArrival.current.at < 250 || questionArrival.current.held.size > 0 || arrivalRunRef.current;
   }
@@ -635,6 +732,9 @@ export default function App() {
    *  timer read what the last key left; `cardMode` is what the page draws. `null` while no card holds it. */
   const cardModeRef = useRef<CardModeState | null>(null);
   const [cardMode, setCardModeState] = useState<CardModeState | null>(null);
+  /** The keys that lead into the dock, which it names itself while it does not have them; none where they would go
+   *  elsewhere. */
+  const wayIntoDock = dockHasKeys || !paneFocused || cardMode !== null ? null : mode === "input" || pressed ? "Esc, then i" : mode === "browse" ? "i" : null;
   function setCardMode(next: CardModeState | null) {
     cardModeRef.current = next;
     setCardModeState(next);
@@ -1193,7 +1293,7 @@ export default function App() {
         break;
       default: {
         const unhandled: never = action;
-        throw new Error(`Unknown panel action: ${unhandled}`);
+        throw new Error(`unknown action ${unhandled}`);
       }
     }
   }
@@ -1725,11 +1825,22 @@ export default function App() {
     exLine !== null ||
     review !== null;
   useEffect(() => {
-    if (docked && mode === "input" && paneFocused && !overlayOpen && confirm === null) {
+    if (dockHasKeys && paneFocused && !overlayOpen && confirm === null) {
       const focused = document.activeElement;
-      if (!focused?.closest(".question-dock, .plan-dock, .permission-card")) focusDock();
+      const field = dockField.current;
+      dockField.current = null;
+      if (field?.isConnected && focused !== field) field.focus({ preventScroll: true });
+      else if (!focused?.closest(".question-dock, .plan-dock, .permission-card")) focusDock();
     }
-  }, [dockIdentity, mode, paneFocused, overlayOpen, confirm]);
+  }, [dockHasKeys, dockIdentity, paneFocused, overlayOpen, confirm]);
+  // Leaving INPUT leaves the dock. Card mode remembers the one it was entered from (`CardOrigin`).
+  useEffect(() => {
+    if (mode !== "input") setDockChoice((c) => (c?.keys === "dock" ? null : c));
+  }, [mode]);
+  // The way to type that BROWSE named is not one here.
+  useEffect(() => {
+    if (dockHasKeys) setFlash((f) => (f?.text.endsWith(TYPE_PAST_DOCK_FLASH) ? null : f));
+  }, [dockHasKeys]);
   /** For the document replay (installed once): see its note on the empty layout. */
   const overlayOpenRef = useRef(overlayOpen);
   overlayOpenRef.current = overlayOpen;
@@ -1806,6 +1917,9 @@ export default function App() {
    *  so one pressed while the question was still being drawn answers nothing. Taken for each asking in a layout
    *  effect, before any key can be handled against it. */
   const answerableFromRef = useRef(Infinity);
+  /** Whether the key before the one being handled was a character, and whether that one is. A `y` is none: refused, it
+   *  must not hold up the next. */
+  const wrote = useRef([false, false]);
   const askedAt = confirm !== null && "openedAt" in confirm ? confirm.openedAt : null;
   useLayoutEffect(() => {
     answerableFromRef.current = Infinity;
@@ -2246,7 +2360,8 @@ export default function App() {
       landed.focus();
       return;
     }
-    if (isEditableElement(document.activeElement)) return;
+    // A dock's own field keeps no keys in BROWSE: its Enter would still answer.
+    if (isEditableElement(document.activeElement) && !document.activeElement?.closest(".question-dock, .plan-dock")) return;
     containerRef.current?.focus();
   }, [mode, sessionStarted]);
   /* Shift+Tab is Claude Code's mode key everywhere in the chat, and never focus
@@ -2263,8 +2378,10 @@ export default function App() {
       // `lastKeyAtRef` is set to the PRIOR value on purpose (see its own doc comment): this always
       // runs before the bubble-phase `answerConfirm` that would read it for THIS SAME keydown.
       if (!isModifierKey(event.key)) {
+        setPressed((p) => (event.key === "Escape" ? 0 : p && writes(event) ? 2 : p));
         lastKeyAtRef.current = currentKeyAtRef.current;
         currentKeyAtRef.current = keyClockRef.current.pressedAt(event, performance.now());
+        wrote.current = [wrote.current[1], /^[^y]$/i.test(event.key)];
         arrivalRunRef.current = arrivalRunRef.current && currentKeyAtRef.current - lastKeyAtRef.current < TYPING_GUARD_MS;
       }
       if (!isModeCycleKey(event)) return;
@@ -2691,11 +2808,17 @@ export default function App() {
       return;
     }
     const index = oldestPendingPermission(timeline);
-    if (index === null) {
+    if (index === null && (!docked || dockTakesInput)) {
       setInputRequest((n) => n + 1);
       return;
     }
     setMode("browse");
+    // The host counts a question and a plan with the cards. The line at the dock says how to go there; the message
+    // box would send the draft at an Enter meant for it.
+    if (index === null) {
+      containerRef.current?.focus();
+      return;
+    }
     // Landing moves the cursor, and the `[cursor]` effect reveals its row: a scroll the user asked
     // for, announced the way a HINT landing's is (`./follow.ts`). Unannounced, `MessageList` takes it
     // for nobody's and keeps following, and the next delta or resize snaps an older card back out of
@@ -2967,6 +3090,11 @@ export default function App() {
         return;
       }
       if (payload.kind === "command_result") pathExpectations.current.delete(payload.requestId);
+      // An answer the host refuses may be there to press again before a paint showed it gone.
+      if (payload.kind === "command_result" && !payload.ok) {
+        clicks.forget();
+        clicks.look();
+      }
       if (payload.kind === "command_result" && !payload.ok && payload.requestId === editReturnRef.current?.requestId) {
         editReturnRef.current = null;
       }
@@ -2983,8 +3111,11 @@ export default function App() {
         if (edit.resumed) editReturnRef.current = null;
         return;
       }
-      if (questionDock.current?.reply(payload)) return;
-      if (planDock.current?.reply(payload)) return;
+      if (questionDock.current?.reply(payload) || planDock.current?.reply(payload)) {
+        // The box draws its buttons anew by itself.
+        clicks.look();
+        return;
+      }
       if (payload.kind === "plan_waiting") return;
       if (payload.kind === "question_other_edited") return;
       if ((payload.kind === "task_output_result" || payload.kind === "command_result") && taskRequests.current.has(payload.requestId)) {
@@ -3090,7 +3221,7 @@ export default function App() {
         case "display": {
           // The model keeps the level it has for a word this build does not know.
           if (!(THINKING_DISPLAYS as readonly string[]).includes(payload.thinking)) {
-            console.warn("agent-ui: a display envelope named an unknown thinking level", payload.thinking);
+            console.warn("agent-ui: unknown thinking level", payload.thinking);
           }
           break;
         }
@@ -3209,6 +3340,7 @@ export default function App() {
           dropPendingKeys();
           // GTK took the key (`Ctrl+j`/`Ctrl+k`), which takes the keys from card mode.
           endCardMode();
+          setPressed(0);
           break;
         }
         case "keymap": {
@@ -3232,6 +3364,8 @@ export default function App() {
           const el = document.activeElement;
           if (el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && el.type === "text")) {
             el.select();
+            // No key of it comes up in the page, which is when a selection is told to the primary selection.
+            if (el.value !== "") copyToPrimary(el.value);
           }
           break;
         }
@@ -3565,11 +3699,11 @@ export default function App() {
               if (record.tab === activeTabRef.current) {
                 // The composer cleared this optimistically; Rust refused it, so it goes back. `draftRef` names
                 // exactly what the box holds now: if nothing was typed since the clear the refused text comes back
-                // alone, else it goes before what was typed, separated by a newline, so neither is lost. Mirrored
+                // alone, else before what was typed, a newline between (a `!` line after it: `mergeTaken`). Mirrored
                 // to Rust here, once, so a later switch brings the recovered text back too (not in the
                 // composer's restore effect, which also fires on a switch's clear and on Rust's own echo).
                 const typedSince = draftRef.current;
-                const recovered = typedSince === "" ? (record.text ?? "") : `${record.text ?? ""}\n${typedSince}`;
+                const recovered = mergeTaken([record.text ?? ""], typedSince, "\n");
                 restoreSeq.current += 1;
                 setRestoredDraft({ text: recovered, seq: restoreSeq.current });
                 mirrorDraft(recovered);
@@ -3683,7 +3817,7 @@ export default function App() {
           // The tab arrived from the other window: shown here as it was left there, once a switch shows it.
           arrivedTabsRef.current.add(payload.tab);
           if (!importView(viewStore.current, payload.tab, payload.view)) {
-            console.warn("agent-ui: the moved tab's view was not one to keep", payload.tab);
+            console.warn("agent-ui: malformed view", payload.tab);
           }
           break;
         }
@@ -3825,7 +3959,7 @@ export default function App() {
       // rule (reproduced with a scratch test -- a caret left at 3
       // landed at the end of the draft instead, because the last `mode` action before this chord
       // had been `A`, not `i`/`o`).
-      setMode("input");
+      enterBox();
       setComposerCaret("kept");
       setComposerFocusRequest((n) => n + 1);
       return;
@@ -3842,6 +3976,10 @@ export default function App() {
   /** Clears every trace of a HINT session: labels, prefix, the frozen list and the session itself,
    *  so no later envelope for it does anything. */
   function endHint() {
+    // HINT's own keys are no keydown here: a `y` right behind its Esc is no answer to a question that stands.
+    // An arrival long before it is no part of the run that key begins.
+    arrivalRunRef.current = arrivalRunRef.current && performance.now() - currentKeyAtRef.current < TYPING_GUARD_MS;
+    currentKeyAtRef.current = performance.now();
     clearHintPending();
     frozenRef.current = [];
     hintSessionRef.current = null;
@@ -4263,7 +4401,7 @@ export default function App() {
           if (error instanceof ImportRefused && error.stage === "begin") {
             sayOfImages(error.message, tab);
           } else if (!(error instanceof ImportRefused)) {
-            console.warn("agent-ui: an image could not be read", error);
+            console.warn("agent-ui: image failed", error);
             sayOfImages("the image could not be read", tab);
           }
         } finally {
@@ -4355,12 +4493,13 @@ export default function App() {
     reason: string | undefined,
     remember: boolean | undefined,
     proof: KeyAnswerProof | PointerAnswerProof,
-  ) {
+  ): void | false {
     const tab = activeTabRef.current;
     if (answeredRef.current.has(permissionId) || tab === null) return;
     const byKey = "card" in proof;
     const offeredRule = pageRef.current.ruleOffers[permissionId] ?? null;
     if (byKey && !proofAnswers(proof, permissionId, tab, decision, remember === true, offeredRule)) return;
+    if (!byKey && !takesClick()) return false;
     const origin = byKey ? "key" : "click";
     answeredRef.current = new Set(answeredRef.current).add(permissionId);
     setAnsweredPermissions(answeredRef.current);
@@ -4442,7 +4581,8 @@ export default function App() {
     } else {
       setMode("input");
       // The box keeps its own caret (`Composer`'s), so "kept" puts it back where it was; the dock takes the keys
-      // back by its own effect once INPUT is on.
+      // back by its own effect once INPUT is on, if it still waits.
+      if (held.origin.dock) setDockChoice(held.origin.dock);
       if (held.origin.mode === "input") {
         setComposerCaret("kept");
         setComposerFocusRequest((n) => n + 1);
@@ -4556,7 +4696,7 @@ export default function App() {
     if (index === null) {
       dropPendingKeys();
       const asking = now.questions.some((q) => q.state.kind !== "settled");
-      showFlash(asking ? QUESTION_WAITS_FLASH : NO_CARD_WAITING_FLASH);
+      showFlash(!asking ? NO_CARD_WAITING_FLASH : from === "input" ? QUESTION_WAITS_IN_INPUT_FLASH : from === "dock" ? QUESTION_HAS_KEYS_FLASH : QUESTION_WAITS_FLASH);
       return;
     }
     const box = containerRef.current?.querySelector<HTMLTextAreaElement>(".composer textarea") ?? null;
@@ -4567,7 +4707,12 @@ export default function App() {
     enterCard(
       index,
       pressedAt,
-      { mode: from, cursorKey: items[cursorRef.current]?.key ?? null, caret: from === "input" ? (box?.selectionStart ?? null) : null },
+      {
+        mode: from,
+        cursorKey: items[cursorRef.current]?.key ?? null,
+        caret: from === "input" ? (box?.selectionStart ?? null) : null,
+        dock: from === "dock" && dockChosen === "dock" ? dockChoice : null,
+      },
       dropped,
     );
   }
@@ -4625,6 +4770,7 @@ export default function App() {
     const cancelled = typingGuard.onKey(isShiftTab(event) ? "Tab" : event.key, pressedAt);
     if (cancelled !== null) showFlash(cancelled);
     const key: CardKey = {
+      onButton: event.target instanceof HTMLButtonElement,
       key: native.key,
       code: native.code,
       ctrlKey: native.ctrlKey,
@@ -4682,6 +4828,11 @@ export default function App() {
         // card mode must not go on to interrupt the turn, nor a held Esc reach whatever the keys went back to.
         promptSwallowKeyRef.current = native.key;
         leaveCardMode();
+        break;
+      case "write":
+        // Drawn first: while a card has the keys the box is a line of text and no field.
+        flushSync(() => { leaveCardMode(cancelled); setComposerCaret("kept"); enterBox(); });
+        wordsToBox(native.key, false);
         break;
       case "other-card": {
         const from = cardRowIndex(next.card.permissionId) ?? cursorRef.current;
@@ -5147,7 +5298,9 @@ export default function App() {
           if (
             plain &&
             !event.repeat &&
-            bypassYesCounts(answerClock())
+            bypassYesCounts(answerClock()) &&
+            // Words typed slowly can ask for bypass (Space, `m`) and hold a `y`: right behind a character it needs a longer pause.
+            (!wrote.current[0] || currentKeyAtRef.current - lastKeyAtRef.current >= SENTENCE_PAUSE_MS)
           ) {
             postToRust({
               type: "confirm_bypass",
@@ -5459,7 +5612,7 @@ export default function App() {
                     cardStates: new Map([...scratchCardStates.current].filter(([id]) => answeredRef.current.has(id))),
                   });
                 } catch (error) {
-                  console.warn("agent-ui: the conversation could not be exported", error);
+                  console.warn("agent-ui: export failed", error);
                   showFlash(SCRATCH_EXPORT_FAILED_FLASH);
                 }
                 if (text !== null) {
@@ -6265,7 +6418,7 @@ export default function App() {
         promptSwallowKeyRef.current = event.key;
         exitRegion();
         modeRef.current = "input";
-        setMode("input");
+        enterBox();
         setComposerCaret("end");
         setComposerFocusRequest((n) => n + 1);
         restoreSeq.current += 1;
@@ -6771,7 +6924,7 @@ export default function App() {
     // question waiting, the keys are the dock's and go back there.
     if (action.kind === "card-mode") {
       event.preventDefault();
-      const from = mode === "input" ? (docked ? "dock" : "input") : "browse";
+      const from = mode === "input" ? (dockHasKeys ? "dock" : "input") : "browse";
       enterCardByChord(action.delta, typedAt, from, droppedFlash(pending, count, droppedSequence, operator), event.repeat);
       return;
     }
@@ -6934,7 +7087,7 @@ export default function App() {
                 setComposerCaret("kept");
                 setComposerFocusRequest((n) => n + 1);
               });
-            if (!walks && (!event.repeat || heldMoveRef.current)) showFlash(TYPE_HINT_FLASH);
+            if (!walks && (!event.repeat || heldMoveRef.current)) showFlash(docked ? TYPE_PAST_DOCK_FLASH : TYPE_HINT_FLASH);
             heldMoveRef.current = false;
           } else {
             heldMoveRef.current = true;
@@ -6970,16 +7123,19 @@ export default function App() {
         // to type, instead of opening the composer halfway through the word. A lone `i` after a pause is
         // unchanged; a fast `ji` chord now needs a pause.
         if (action.to === "input" && !typingGuard.mayStartInput(typedAt, event.repeat)) {
-          if (cancelled === null) showFlash(TYPE_HINT_FLASH);
+          if (cancelled === null) showFlash(docked && !pressed ? DOCK_AFTER_PAUSE_FLASH : TYPE_HINT_FLASH);
           break;
         }
         // INPUT's Esc: an `i`/`o`/`A` right after it re-enters at once (vim's `Esc i`; `mayStartInput`).
         if (action.to === "browse") typingGuard.noteLeftInput();
-        setMode(action.to);
+        const toDock = action.to === "input" && docked && !pressed;
+        if (toDock) enterDock(!isPickedKey(event.nativeEvent));
+        else if (action.to === "input") enterBox();
+        else setMode(action.to);
         // Entering INPUT (`i`/`o`/`A`) asks `Composer` to place the caret itself, rather than
         // leaving it to whatever a bare `autoFocus` on a freshly re-mounted, non-empty box happens
         // to land on. Leaving BROWSE (`to === "browse"`) carries no caret to place.
-        if (action.to === "input" && !docked) {
+        if (action.to === "input" && !toDock) {
           setComposerCaret(action.caret);
           setComposerFocusRequest((n) => n + 1);
         }
@@ -6994,6 +7150,7 @@ export default function App() {
         const cardAt = event.key === "Enter" && !edgeFocused && !sessionEnded ? permissionTarget(answerableItems, cursor) : null;
         const cardItem = cardAt === null ? undefined : timeline[cardAt];
         if (cardAt !== null && cardItem?.kind === "permission" && !answeredRef.current.has(cardItem.request.permissionId)) {
+          if (pressed > 1) { enterBox(); break; }
           if (!typingGuard.mayAnswerNow(typedAt, event.repeat)) {
             showFlash(ENTER_ALONE_FLASH);
             break;
@@ -7008,13 +7165,15 @@ export default function App() {
         }
         const item = timeline[cursor];
         if (!item?.key.startsWith("h:") && waitingQuestion && item?.kind === "message" && item.question?.interactionId === waitingQuestion.interactionId) {
-          setMode("input");
+          if (pressed > 1) { enterBox(); break; }
+          enterDock(!isPickedKey(event.nativeEvent));
           questionDock.current?.focus();
           break;
         }
         // Enter on the waiting plan's row goes to its dock, where it is decided; a settled plan's row unfolds.
         if (!item?.key.startsWith("h:") && waitingPlan && item?.kind === "plan" && item.plan.interactionId === waitingPlan.interactionId) {
-          setMode("input");
+          if (pressed > 1) { enterBox(); break; }
+          enterDock(!isPickedKey(event.nativeEvent));
           planDock.current?.focus();
           break;
         }
@@ -7653,7 +7812,7 @@ export default function App() {
           event.stopPropagation();
           return;
         }
-        if (docked && !questionCovered && mode === "input" && !target?.closest(".permission-card, .question-dock, .plan-dock")) {
+        if (dockHasKeys && !questionCovered && !target?.closest(".question-dock, .plan-dock, .permission-card")) {
           if (waitingQuestion) questionDock.current?.key(event);
           else planDock.current?.key(event);
           if (event.isPropagationStopped()) return;
@@ -7778,6 +7937,7 @@ export default function App() {
             ruleOffers={frozenSnapshot?.ruleOffers ?? ruleOffers}
             yankedKey={yanked?.key ?? null}
             onAnswerPermission={answerPermission}
+            onResize={clicks.look}
             answeredPermissions={frozenSnapshot?.answeredPermissions ?? answeredPermissions}
             cardMode={cardModeShown}
             onOpenPath={openPath}
@@ -7915,7 +8075,7 @@ export default function App() {
               const root = containerRef.current;
               root?.focus({ preventScroll: true });
               const keys = operatorRef.current !== null && key.length <= 2 ? [...key] : [key];
-              for (const part of keys) root?.dispatchEvent(pickedKeyEvent(part));
+              if (root) for (const part of keys) pressPickedKey(root, part);
             }}
           />
         )}
@@ -7940,8 +8100,9 @@ export default function App() {
         onInterrupt={interrupt}
         queued={heldCount(queue)}
         pendingTool={oldestPendingTool(state)}
-        mode={mode}
-        cardEntry={cardMode !== null ? "held" : mode === "browse" && bandCard.onCard ? "on-card" : "elsewhere"}
+        mode={pressed ? "input" : mode}
+        dockHasKeys={dockHasKeys || wayIntoDock === null}
+        cardEntry={cardMode !== null ? "held" : mode === "browse" && bandCard.onCard && pressed < 2 ? "on-card" : "elsewhere"}
         shellRunning={shellRunning}
       />
       <TurnChanges state={state} review={reviewSettings} />
@@ -7966,7 +8127,12 @@ export default function App() {
       {waitingQuestion && activeTab && <QuestionDock
         key={questionIdentity} ref={questionDock} tab={activeTab.id} record={waitingQuestion}
         draft={activeTab.questionDraft?.[waitingQuestion.interactionId]}
-        active={mode === "input" && paneFocused} blocked={questionBlocked} onActivate={() => setMode("input")}
+        active={dockHasKeys && paneFocused} wayIn={wayIntoDock} blocked={questionBlocked} mayClick={clickInDock} onActivate={() => enterDock()} byItself={!dockByKey} onWords={wordsToBox}
+        justCame={() => {
+          const came = performance.now() - dockEnteredAt.current < TYPING_GUARD_MS;
+          if (came) showFlash(QUESTION_JUST_CAME_FLASH);
+          return came;
+        }}
         onEditStart={(requestId, index) => {
           editReturnRef.current = { tab: activeTab.id, requestId,
             question: { identity: questionIdentity!, index }, started: false, finished: false };
@@ -7978,7 +8144,7 @@ export default function App() {
         fallback={() => <div className="plan-dock" role="alert">The plan could not be drawn. It still waits; closing the tab ends it.</div>}><PlanDock
         ref={planDock} tab={activeTab.id} record={waitingPlan} origin={state.planning?.origin ?? null}
         draft={activeTab.planFeedbackDraft?.[waitingPlan.interactionId]}
-        active={mode === "input" && paneFocused} blocked={questionBlocked} onActivate={() => setMode("input")}
+        active={dockHasKeys && paneFocused} wayIn={wayIntoDock} blocked={questionBlocked} mayClick={clickInDock} onActivate={() => enterDock()} byItself={!dockByKey} onWords={wordsToBox}
         onBrowse={() => { setMode("browse"); containerRef.current?.focus({ preventScroll: true }); }}
         onHelp={() => openKeymap("plan")} onRefused={showFlash}
         stillWaiting={planStillWaiting(activeTab.id, waitingPlan.interactionId)}
@@ -8001,7 +8167,9 @@ export default function App() {
         // would take the `Esc` that answers it, and the question owns the keys.
         slashCommands={confirm !== null ? null : completionSource(activeTab?.agent, state.availableCommands)}
         atPaths={atPaths}
-        onAtQuery={confirm !== null || docked ? undefined : askAtPaths}
+        // `i` leads to the waiting dock, so the box names no key of its own then; a click still opens it.
+        browseKey={docked ? "" : undefined}
+        onAtQuery={confirm !== null || dockHasKeys ? undefined : askAtPaths}
         // The raw `inputRequest` used to reach `Composer` directly here, so its own
         // `[focusRequest, mode]` effect (focusing the textarea whenever `mode === "input"`) had no
         // way to know an overlay was drawn over it. `composerFocusRequest` is bumped from the
@@ -8011,7 +8179,12 @@ export default function App() {
         caretOnFocus={composerCaret}
         // Only while the box can take a message: a landing on a disabled textarea could not focus it.
         hintTarget={!(sessionEnded || handingOff)}
-        onModeChange={(next) => { if (!docked) setMode(next); }}
+        onModeChange={(next) => {
+          // Hidden, the box has no say.
+          if (dockTakesInput) return;
+          if (next === "input") enterBox();
+          else setMode(next);
+        }}
         onSend={(text, attachments) => sendMessage(text, attachments === undefined ? undefined : { attachments })}
         onRunShell={runShell}
         images={composerImages}
@@ -8021,6 +8194,7 @@ export default function App() {
         onQueue={queueMessage}
         onChord={setComposerChord}
         chordEnd={composerChordEndRef}
+        wordsRef={composerWordsRef}
         onSendNow={(t) => {
           // A starting tab has no turn to send into now: the message queues behind the start, as Enter's does.
           if (startingEarly) {

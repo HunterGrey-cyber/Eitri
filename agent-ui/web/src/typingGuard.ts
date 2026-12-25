@@ -90,6 +90,10 @@ const MODIFIER_KEYS = new Set([
  *  which is also what the band says when the guard swallowed an `i`/`o`/`A` (or any key right after a
  *  `y`) because it came in the middle of typing. */
 export const TYPE_HINT_FLASH = "i or Ctrl+j to type";
+/** The same while a question or a plan waits: `i` leads to its box then. */
+export const TYPE_PAST_DOCK_FLASH = "Ctrl+j to type";
+/** An `i`/`o`/`A` too soon after another key, while it would lead to the question's or plan's box. */
+export const DOCK_AFTER_PAUSE_FLASH = `press it again to answer — ${TYPE_PAST_DOCK_FLASH}`;
 
 /** What the band says when the leader arrived during typing (`TypingGuard.mayActAfterMotion`).
  *  `leaderLabel` is the human label (`Space` or nvim's `mapleader`); both the conversation and the

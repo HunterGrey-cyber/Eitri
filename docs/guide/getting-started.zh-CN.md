@@ -1,5 +1,5 @@
 [English](getting-started.md) | 简体中文
-<!-- translated-from: getting-started.md sha256=46702cdff7347ab0f7b5780a001b507d7e485ed164046e357d9b6d3a959442a4 -->
+<!-- translated-from: getting-started.md sha256=7cb499a232c7bf6ce162b64c3ab7a8991ca2df95fd681d8eba90c8e06ac53534 -->
 
 # 快速上手
 
@@ -150,6 +150,11 @@ Eitri 运行它的 `PATH` 上的 `claude`。从桌面启动器或菜单打开的
 ### 从桌面启动时的 `PATH`
 
 从桌面启动器、菜单或合成器快捷键启动的窗口，拿到的是桌面会话给它的 `PATH`，常常缺了你 shell 配置里加的东西（`~/.local/bin`、`~/.cargo/bin`、版本管理器的目录）。所以这样启动时，Eitri 会问一次你的登录 shell（`$SHELL -i -l -c`，最多 2 秒）要它的 `PATH`，给窗口、它的 Neovim、底部终端和 agent 用。shell 配置很重的话，启动会多花这么一段时间（带 banner 的 zsh 大约 0.3 秒）。这时你的配置能看到 `EITRI_RESOLVING_ENVIRONMENT=1`，想跳过什么可以据此判断。shell 太慢或者出错的话，窗口保留原来拿到的 `PATH`，日志里写着原因。不想要这一步，设 `EITRI_LOGIN_PATH=off`。另一个办法是让桌面启动的所有程序都拿到同样的 `PATH`：在 `~/.config/environment.d/` 里放一个文件（比如 `10-path.conf` 里写 `PATH=$HOME/.local/bin:$PATH`），systemd 的用户会话登录时会读它。
+
+<a id="entries-of-path-that-are-not-absolute"></a>
+### `PATH` 里不是绝对路径的条目
+
+agent、窗口里的 Neovim、`eitri split` 启动的 Neovide，以及回合审阅和路径补全背后的 `git`，都在你的项目目录里运行。它们只拿到 `PATH` 里的绝对路径条目：空的或相对的条目（`.`、`./node_modules/.bin`）指向的会是项目里的文件，所以不传给它们。项目自带的工具照样可以用 `npx`、npm 脚本、它的路径，或者一个绝对路径条目来运行。底部终端的 `PATH` 保持原样。
 
 <a id="starting-from-a-terminal"></a>
 ### 从终端启动

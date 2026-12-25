@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import { gzipSync } from 'node:zlib';
 
 const script = fileURLToPath(new URL('./size-check.mjs', import.meta.url));
-const LIMIT = 289000;
+const LIMIT = 289400;
 
 function check(bytes, args = [String(LIMIT)], file = 'dist/index.html') {
   const cwd = mkdtempSync(join(tmpdir(), 'eitri-size-'));
@@ -42,6 +42,7 @@ test('compressible HTML is measured after gzip at level nine', () => {
   const result = check(bytes);
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, new RegExp(`\\b${gzipSync(bytes, { level: 9 }).length} bytes`));
+  assert.doesNotMatch(result.stdout, /release container/);
 });
 
 test('an oversized gzip fails and names the measured bytes and the limit', () => {
@@ -50,6 +51,7 @@ test('an oversized gzip fails and names the measured bytes and the limit', () =>
   assert.equal(result.status, 1, result.stderr);
   assert.match(result.stderr, new RegExp(`\\b${gzipSync(bytes, { level: 9 }).length} bytes`));
   assert.match(result.stderr, new RegExp(`limit ${LIMIT} bytes`));
+  assert.match(result.stderr, /release container measures/);
 });
 
 test('a missing build fails', () => {
@@ -86,6 +88,7 @@ test('exactly the limit passes and one more byte fails', () => {
     assert.equal(gzipSync(input, { level: 9 }).length, LIMIT + delta);
     const result = check(input);
     assert.equal(result.status, delta > 0 ? 1 : 0, result.stderr);
+    if (delta <= 0) assert.match(result.stdout, /release container measures up to/);
   }
 });
 

@@ -511,9 +511,9 @@ t_dry_run_upgrade() {
 	expect_out "would run: 'mv' '--' '$TH/.local/lib/eitri' '$TH/.local/lib/eitri.old'"
 	expect_out "the new release's RELEASE (checked against SHA256SUMS) names verdandi bbbbbbb"
 	expect_out 'sidecar for verdandi bbbbbbb: present'
-	expect_out "would run: 'rm' '-rf' '--' '$(data_of)/eitri/sidecar/0123456'"
-	expect_no_out "sidecar/aaaaaaa'"
-	expect_no_out "sidecar/bbbbbbb'"
+	expect_out "would remove Eitri's own files from $(data_of)/eitri/sidecar/0123456, "
+	expect_no_out "sidecar/aaaaaaa,"
+	expect_no_out "sidecar/bbbbbbb,"
 	# Offline, the RELEASE is read out of the --tarball itself.
 	d=$S/fix/v1.1.0
 	inst -- --tarball "$d/eitri-1.1.0-x86_64-linux.tar.gz" --sums "$d/SHA256SUMS" --sig "$d/SHA256SUMS.sig" \
@@ -525,7 +525,7 @@ t_dry_run_upgrade() {
 	expect_out 'signature on SHA256SUMS: good (release@eitri)'
 	expect_out "the new release's RELEASE (read from eitri-1.1.0-x86_64-linux.tar.gz) names verdandi bbbbbbb"
 	expect_out 'sidecar for verdandi bbbbbbb: present'
-	expect_no_out "sidecar/bbbbbbb'"
+	expect_no_out "sidecar/bbbbbbb,"
 	# A release whose SHA256SUMS lists no RELEASE: the rev cannot be told, and the report says so.
 	dd=$(served 1.1.0)
 	grep -v '  RELEASE$' "$dd/SHA256SUMS" >"$dd/S" && mv "$dd/S" "$dd/SHA256SUMS"
@@ -535,7 +535,7 @@ t_dry_run_upgrade() {
 	expect_rc 0
 	expect_eq "$(snap "$TH")" "$before" "the home after a dry run that cannot read RELEASE"
 	expect_out 'this dry run could not obtain the new release'
-	expect_out "would run: 'rm' '-rf' '--' '$(data_of)/eitri/sidecar/bbbbbbb'"
+	expect_out "would remove Eitri's own files from $(data_of)/eitri/sidecar/bbbbbbb, "
 	expect_out 'removing the sidecar for verdandi bbbbbbb, unless the new release uses it'
 	# A RELEASE asset that does not match SHA256SUMS refuses, as a download that does not would.
 	serve 1.1.0 1.0.0

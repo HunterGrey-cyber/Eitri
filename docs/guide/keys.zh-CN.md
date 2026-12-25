@@ -1,5 +1,5 @@
 [English](keys.md) | 简体中文
-<!-- translated-from: keys.md sha256=4b71572c2fc1a8601f5ded6604e4efc3f410eb97f3a154468a508d8afabb1862 -->
+<!-- translated-from: keys.md sha256=1b538fab6a94dcd4dc2a8f895a2371f7449fbb762a324006b70135b6c7101cf8 -->
 
 # 按键
 
@@ -714,11 +714,15 @@ end
 <a id="claudes-questions"></a>
 ### Claude 的提问
 
-Claude 用选择题问你时，提问框会取代输入框，直到你回答为止，下面这些键在提问框里起作用。在 BROWSE 里，活动行显示 `⚑ Claude has a question — i to answer`，按 `i` 回到提问框。
+Claude 用选择题问你时，提问框会取代输入框，直到你回答为止，下面这些键在提问框里起作用。你正在写消息时，它只在输入框上方等着，不拿任何按键。在 BROWSE 里，活动行显示 `⚑ Claude has a question — i to answer`，按 `i` 回到提问框。
+
+提问框自己出现时，或者你用鼠标点进去之后，在里面起作用的只有方向键、`Home` 和 `End`、`Tab`、数字、空格、`Enter` 和 `Esc`。字母都进输入框，`h`、`j`、`k`、`l`、`n` 也一样，所以打一个 `k` 是在写消息，不会移动光标。你用键盘进提问框之后（先按 `Ctrl+k`，再按 `i`），这些字母才归提问框用，点一下鼠标就又不算了。提问框没有拿着按键时，在面板任何地方点过鼠标之后（包括点对话内容），按 `i` 进的是输入框，打过字母后按 `Enter` 也一样；这时提问框上写着 `Esc, then i to answer by key`（先按 `Esc`，再按 `i`）。提问框拿着按键时，`Esc` 会取消提问。
+
+在提问框里打一句话不算回答，光标在 `Type something` 那一行时除外。打到第一个对提问框没有意义的字母时，输入框就会回来，按键和已经打出的字都归它，这些键在提问里做过的改动也会撤销。如果你是用键盘进的提问框，先按的 `i` 会带你回到输入框，本身不会打进去，和在 BROWSE 里一样。提问继续等着，活动行显示 `Esc, then i to answer`（先按 `Esc`，再按 `i`）。
 
 | 按键 | 作用 |
 |---|---|
-| `1` ... `9` | 选这一行，停在当前问题上；选项之后的两行是 `Type something`（你自己写的回答）和 `Chat about this`，按 `Chat about this` 的数字只会把光标移过去 |
+| `1` ... `9` | 选这一行，停在当前问题上；选项之后的两行是 `Type something`（你自己写的回答）和 `Chat about this`，按 `Chat about this` 的数字只会把光标移过去。光标在别的行时，按 `Type something` 的数字会打开它的输入栏，接着打的字就是你的回答 |
 | `j` / `k`，或 `Down` / `Up` | 在选项之间移动 |
 | `Home` / `End` | 第一个 / 最后一个选项 |
 | 空格 | 选定光标所在的选项，停在当前问题上（在可以多选的问题里是选上或取消）；在 `Chat about this`、`Submit answers` 或 `Cancel` 上不起作用 |
@@ -727,7 +731,7 @@ Claude 用选择题问你时，提问框会取代输入框，直到你回答为�
 | `Ctrl+Enter` | 发出所有回答，或者显示哪些问题还没回答 |
 | `n` | 给带预览的选项加备注 |
 | `Ctrl+g` | 在 Neovim 里编辑你在 `Type something` 下写的回答 |
-| `Ctrl+k` | 回到对话，提问继续等着 |
+| `Ctrl+k` | 回到对话，提问继续等着。在那里按 `Ctrl+j` 会到输入框，按 `i` 会回到提问框 |
 | `Up` | 在自己写的回答里：回到选项 |
 | `Esc` | 在自己写的回答里：回到选项；其他地方：取消提问，这会停掉当前回合 |
 | `F1` | 按键列表 |
@@ -737,18 +741,18 @@ Claude 用选择题问你时，提问框会取代输入框，直到你回答为�
 <a id="claudes-plan"></a>
 ### Claude 的计划
 
-Claude Code 拿出计划给你看时，计划框会取代输入框，直到你作出决定为止，下面这些键在计划框里起作用。在 BROWSE 里，活动行显示 `⚑ plan needs review — i to review`，按 `i` 回到计划框。
+Claude Code 拿出计划给你看时，计划框会取代输入框，直到你作出决定为止，下面这些键在计划框里起作用。在 BROWSE 里，活动行显示 `⚑ plan needs review — i to review`，按 `i` 回到计划框。和提问框一样，在这里打一句话，字会进输入框，不会替你决定计划；计划框自己出现时，或者你用鼠标点进去之后，每个字母都进输入框。你用键盘进计划框之后（先按 `Ctrl+k`，再按 `i`），表里的字母键才起作用，点一下鼠标就又不算了。在面板任何地方点过鼠标之后，按 `i` 进的是输入框；先按 `Esc`，再按 `i`，才回到这里。
 
 | 按键 | 作用 |
 |---|---|
-| `Tab` / `Shift+Tab`，或 `l` / `h` | 下一个 / 上一个选择：`Keep planning`、`Approve (Manual)`、`Approve (Auto)`，以及 plan 模式从 Bypass 开始时的 `Approve and keep Bypass` |
+| `Tab` / `Shift+Tab`、`Right` / `Left`，或 `l` / `h` | 下一个 / 上一个选择：`Keep planning`、`Approve (Manual)`、`Approve (Auto)`，以及 plan 模式从 Bypass 开始时的 `Approve and keep Bypass` |
 | `Enter` | 执行有焦点的选择；在 `Keep planning` 上，打开反馈输入区 |
-| `j` / `k`、`Ctrl+d` / `Ctrl+u`、`gg` / `G` | 滚动计划 |
+| `j` / `k` 或 `Down` / `Up`、`Ctrl+d` / `Ctrl+u`、`gg` / `G` 或 `Home` / `End` | 滚动计划 |
 | `Ctrl+Enter` | 在反馈输入区里：发出反馈，Claude 接着做计划 |
 | `Esc` | 在反馈输入区里：回到各个选择，你写的内容保留；其他地方：回到 BROWSE，计划继续等着 |
 | `F1` | 按键列表 |
 
-`Enter` 只有单独按下时才算数：不能在计划框出现后的四分之一秒内，不能在之前按住的键还没松开时，也不能紧跟在另一个键之后。不算数的 `Enter` 会显示 `Enter again after a pause: the plan takes only an Enter pressed on its own`。数字和字母都不会作出任何决定，按住不放产生的重复按键也不会。各个选择也是按钮，计划框出现片刻之后，点击才算数。`Esc` 不作任何决定：计划会一直等到你选择。关于计划的更多内容，见[Codex 与其他 agent](agents.zh-CN.md#plan-mode)。
+`Enter` 只有单独按下时才算数：不能在计划框出现后的四分之一秒内，不能在之前按住的键还没松开时，也不能紧跟在另一个键之后。不算数的 `Enter` 会显示 `Enter again after a pause: the plan takes only an Enter pressed on its own`。数字和字母都不会作出任何决定，按住不放产生的重复按键也不会。各个选择也是按钮，计划框出现片刻之后，而且你移动过一点鼠标，点击才算数。`Esc` 不作任何决定：计划会一直等到你选择。关于计划的更多内容，见[Codex 与其他 agent](agents.zh-CN.md#plan-mode)。
 
 <a id="the-sessions-list-and-the-pickers"></a>
 ### 会话列表和选择器
@@ -790,7 +794,9 @@ BROWSE 里的 `v` 在光标所在的那一行上放一个插入符，`V` 直接�
 | BROWSE，光标在等待中的卡片上，或在拦着它的工具行上 | 单独按下的 `Enter` | 那张卡片 |
 | BROWSE | 卡片某个按钮上的 HINT 标签 | 那张卡片 |
 
-进入时不会高亮任何按钮。没有等待中的卡片时，`Alt-n` 会说 `no card waiting`；只有一个提问在等待时，它会指向那里（`a question waits — j to it, Enter`），因为提问有自己的提问框，不在这个循环里。`Alt-n` 和 `Alt-p` 不能重新绑定。
+进入时不会高亮任何按钮。没有等待中的卡片时，`Alt-n` 会说 `no card waiting`；只有一个提问在等待时，它会指向那里（`a question waits — j to it, Enter`；从输入框里按时是 `a question waits — Esc, then i`；在提问框里按时是 `no card waiting — the question has the keys`），因为提问有自己的提问框，不在这个循环里。`Alt-n` 和 `Alt-p` 不能重新绑定。
+
+**用鼠标时**，点一下按钮就回答了卡片。卡片、提问或计划可能正好出现在鼠标下面，或者滑到鼠标下面，所以要先把鼠标移动一点，它们的按钮才接受点击；双击的第二下不回答任何东西。点击没有算数时，状态条会说明原因，例如 `move the pointer first: this answer came under it`（这个按钮是刚到鼠标下面的，先移一下鼠标）。
 
 **在卡片模式里**，卡片带上强调色的外框，它的按钮上显示各自的数字，状态条的模式块显示 `CARD`（面板窄时是 `CD`）。在窄面板里，被拒绝的键的提示会先占用模式名的位置，再占用 `card 1/2` 的位置，所以它不会被截掉。
 
@@ -805,13 +811,14 @@ BROWSE 里的 `v` 在光标所在的那一行上放一个插入符，`V` 直接�
 | `Alt-n` / `Alt-p` | 去下一张 / 上一张等待中的卡片；这一张仍然等着 |
 | `j` `k`、`Ctrl+d` `Ctrl+u` | 滚动一张比视图还高的卡片 |
 | `F1` | 离开卡片模式，并在这一节显示按键列表 |
-| 其他任何键 | 被拒绝，状态条会点出这张卡片的数字：`a: letters never answer a card — 1-3, or h/l then Enter; Esc leaves`。`Shift+Tab` 会说先回答或离开这张卡片；`Ctrl+g` 会说先离开卡片模式 |
+| 其他任何字符 | 打进输入框，按键和之后打的字也都归输入框；卡片仍然等着 |
+| 其他任何键 | 被拒绝，状态条会点出这张卡片的数字：`F5: not a card-mode key — 1-3, or h/l then Enter; Esc leaves`。`Shift+Tab` 会说先回答或离开这张卡片；`Ctrl+g` 会说先离开卡片模式 |
 
-**就绪，以及四分之一秒。** 数字或 `Enter` 只有在卡片模式*就绪*之后才会回答：进入之后 300 毫秒、卡片画出来之后、这个标签页有新的到达之后，以及卡片模式里任何一个没有回答的键之后。在那之前数字是暗的，就绪后亮起来。数字按得太早会说 `1: card arming — press again`。即使就绪了，回答也要再等四分之一秒，这段时间内到达的任何其他键都会取消它（`answer cancelled: another key followed`），并让卡片模式重新就绪。所以往卡片模式里打 `1. do x`，什么也不会回答。按住不放的重复键、面板失去按键后重放的键，以及按住了修饰键的数字（`Shift+1` 会说 `digits answer without Shift`）都不会回答。回答送给持有卡片模式的那张卡片，而且只在它还在等待时；如果卡片提供的内容变了（出现、消失或换了一条保存规则），卡片模式会结束，并说 `card changed — Alt-n or Enter again`。
+**就绪，以及四分之一秒。** 数字或 `Enter` 只有在卡片模式*就绪*之后才会回答：进入之后 300 毫秒、卡片画出来之后、这个标签页有新的到达之后，以及卡片模式里任何一个没有回答的键之后。在那之前数字是暗的，就绪后亮起来。数字按得太早会说 `1: card arming — press again`。即使就绪了，回答也要再等四分之一秒，这段时间内到达的任何其他键都会取消它（`answer cancelled: another key followed`），并让卡片模式重新就绪；如果这个键是卡片不认的字符，就把你带回输入框。所以往卡片模式里很快地打 `1. do x`，什么也不会回答，`. do x` 会在输入框里。按住不放的重复键、面板失去按键后重放的键，以及按住了修饰键的数字（`Shift+1` 会说 `digits answer without Shift`）都不会回答。回答送给持有卡片模式的那张卡片，而且只在它还在等待时；如果卡片提供的内容变了（出现、消失或换了一条保存规则），卡片模式会结束，并说 `card changed — Alt-n or Enter again`。
 
-**离开。** 回答之后你回到来的地方：输入框，光标在原来的位置，或者 BROWSE 里你离开的那一行。它绝不会自己跳到下一张卡片；还有别的在等时，状态条会说 `2 more waiting — Alt-n`。卡片模式在这些情况下也会结束，卡片保持未回答：卡片在别处被回答（点击、你的手机）或被撤回，你切换了标签页，以及任何别的东西接管了按键：面板上方的浮层、按键列表、审阅、`y/n` 提问或选择。卡片模式拿着按键时才到达的 `gd` 或 `gf` 结果什么也不打开：状态条会说 `gd: press Esc to leave the card first`（或者点出找到的那一个位置），按 `Esc` 之后再按一次 `gd` 或 `gf`。已经结束的会话的卡片无法回答。
+**离开。** 回答之后你回到来的地方：输入框，光标在原来的位置，或者 BROWSE 里你离开的那一行。它绝不会自己跳到下一张卡片；还有别的在等时，状态条会说 `2 more waiting — Alt-n`。卡片模式在这些情况下也会结束，卡片保持未回答：卡片在别处被回答（点击、你的手机）或被撤回，你切换了标签页，你打了一个卡片不认的字符，或者点了它的按钮以外的地方，以及任何别的东西接管了按键：面板上方的浮层、按键列表、审阅、`y/n` 提问或选择。卡片模式拿着按键时才到达的 `gd` 或 `gf` 结果什么也不打开：状态条会说 `gd: press Esc to leave the card first`（或者点出找到的那一个位置），按 `Esc` 之后再按一次 `gd` 或 `gf`。已经结束的会话的卡片无法回答。
 
-**旧的键。** BROWSE 里的 `a`、`d`、`D`，`]p` 和 `[p`，以及输入框里的 `Ctrl+y`，都不回答任何东西。`]p`、`[p` 和 `Ctrl+y` 会说现在卡片的键在哪里；`a`、`d`、`D` 在卡片所在的行或卡片在等的工具行上也会这样说，在别处则说这里没有这个键。agent 的[编辑器工具](editor-tools.zh-CN.md#cards)的卡片也一样。鼠标和原来一样：用指针点按钮会回答；焦点在按钮上时按 `Enter` 或空格不会。Eitri 问的 `y/n` 问题（进入 Bypass、停止回合、关闭标签页）不是卡片，仍然用 `y` 和 `n`。
+**旧的键。** BROWSE 里的 `a`、`d`、`D`，`]p` 和 `[p`，以及输入框里的 `Ctrl+y`，都不回答任何东西。`]p`、`[p` 和 `Ctrl+y` 会说现在卡片的键在哪里；`a`、`d`、`D` 在卡片所在的行或卡片在等的工具行上也会这样说，在别处则说这里没有这个键。agent 的[编辑器工具](editor-tools.zh-CN.md#cards)的卡片也一样。用鼠标点按钮会回答，规则见上文；焦点在按钮上时按 `Enter` 或空格不会。Eitri 问的 `y/n` 问题（进入 Bypass、停止回合、关闭标签页）不是卡片，仍然用 `y` 和 `n`。
 
 <a id="hint"></a>
 ## HINT

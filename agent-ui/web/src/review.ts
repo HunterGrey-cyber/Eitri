@@ -149,7 +149,7 @@ export function stopKey(stop: ReviewStop): string {
 /** What a one-line prompt is asking, kept in the state so a key means what the question says. */
 export type ReviewPrompt =
   /** `x` on a file row: whole-file reverts ask first. `turn` is the number the sentence names. */
-  | { kind: "revert-file"; path: string; turn: number; scope: ReviewScope; shownTurn: number }
+  | { kind: "revert-file"; path: string; turn: number; scope: ReviewScope }
   | { kind: "recover"; entry: string; path: string }
   /** `i` on a hunk: the one-line input. `from`/`to` are the new-side lines it comments on. */
   | { kind: "comment"; path: string; turn: number; scope: ReviewScope; from: number; to: number; text: string }
@@ -348,6 +348,14 @@ export function draftLine(draft: ReviewDraft): string | null {
 
 /** The overlay's key line: what the keys are. */
 export const REVIEW_KEY_LINE = "j/k move · Enter open · x revert · u undo · i comment · s send · [ ] turn · o editor · q close";
+
+/** The key line of the whole-session view, where `x` reverts nothing and `[`/`]` step no turn. */
+export const SESSION_KEY_LINE = "j/k move · Enter open · S turn by turn · u undo · i comment · s send · o editor · q close";
+
+/** What `x` says in the whole-session view: it covers what the person changed between turns too, and nothing
+ *  there tells that from a turn's change. The same sentence as `SESSION_REVERT_REFUSED`
+ *  (`core/src/turn_review/flow.rs`), which refuses such a revert whatever the page sends. */
+export const SESSION_REVERT_NOTE = "the whole session can include your own edits, so x takes nothing back here; press S, then take changes back turn by turn";
 
 /** What `x` on a hunk of a binary file says: nothing to revert piecemeal. */
 export const BINARY_HUNK_NOTE = "binary files revert only whole; x on the file row";
@@ -599,19 +607,15 @@ export function applyReviewKey(state: ReviewState, action: ReviewAction, nextId:
 
 type Applied = { state: ReviewState; effect: ReviewEffect | null };
 
-/** The turn number a whole-file revert's question names: the turn shown, or in session scope the first turn
- *  of the session, since that is what the file goes back to. */
-function revertsBackTo(envelope: ReviewEnvelope): number {
-  return envelope.scope === "turn" ? envelope.current : envelope.turns.reduce((min, t) => Math.min(min, t.n), envelope.current);
-}
-
-/** `x`: revert the hunk under the cursor, ask about the whole file on a file row, delete a comment. */
+/** `x`: revert the hunk under the cursor, ask about the whole file on a file row, delete a comment. In the
+ *  whole-session view it only deletes comments and otherwise says why it reverts nothing. */
 function revert(state: ReviewState, stop: ReviewStop | null, nextId: () => string): Applied {
   const envelope = state.envelope;
   if (stop === null || envelope === null) return { state, effect: null };
   if (stop.kind === "comment") return { state, effect: { kind: "comment-remove", requestId: nextId(), id: stop.id } };
+  if (envelope.scope === "session") return { state: { ...state, status: SESSION_REVERT_NOTE }, effect: null };
   if (stop.kind === "file") {
-    const prompt: ReviewPrompt = { kind: "revert-file", path: stop.path, turn: revertsBackTo(envelope), scope: envelope.scope, shownTurn: envelope.current };
+    const prompt: ReviewPrompt = { kind: "revert-file", path: stop.path, turn: envelope.current, scope: envelope.scope };
     return { state: { ...state, prompt }, effect: null };
   }
   if (stop.kind !== "hunk") return { state, effect: null };
@@ -645,7 +649,7 @@ function answer(state: ReviewState, which: "yes" | "no" | "cancel", nextId: () =
     case "revert-file":
       return which === "no"
         ? { state: cleared, effect: null }
-        : { state: cleared, effect: { kind: "revert", requestId: nextId(), turn: prompt.shownTurn, scope: prompt.scope, path: prompt.path, target: "file" } };
+        : { state: cleared, effect: { kind: "revert", requestId: nextId(), turn: prompt.turn, scope: prompt.scope, path: prompt.path, target: "file" } };
     case "recover":
       return { state: cleared, effect: { kind: "recover", requestId: nextId(), entry: prompt.entry, answer: which === "yes" ? "restore" : "dismiss" } };
     case "send":

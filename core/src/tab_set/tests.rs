@@ -410,3 +410,74 @@ impl Drop for TestWallClock {
         TEST_WALL_MS.set(None);
     }
 }
+
+/// A restore whose trust question is put off keeps a tab saved while planning asking for plan mode, by the same rule
+/// as a restore that starts: its next start plans before its first message, and every later write of the file says so.
+#[test]
+fn a_put_off_restore_keeps_a_planning_tab_asking_for_plan_mode() {
+    let items = vec![
+        PlannedTab {
+            plan_origin: Some(SessionModeChoice::Auto),
+            ..planned("s-plan", SessionModeChoice::Auto)
+        },
+        planned("s-other", SessionModeChoice::Auto),
+    ];
+    let mut set = set();
+    let from = set.active();
+    let RestoreStep::Go(go) = set.begin_restore(plan_of(items, None), BypassPolicy::Ask) else {
+        panic!("nothing to ask")
+    };
+    assert!(!set.keep_put_off_restore(from, go, "put off"));
+    let kept = |set: &TabSet, id: &str| {
+        set.tabs
+            .iter()
+            .find(|t| t.failed_resume.as_deref() == Some(id))
+            .map(|t| t.id)
+            .expect("kept")
+    };
+    let (planning, other) = (kept(&set, "s-plan"), kept(&set, "s-other"));
+    assert!(set.get(planning).unwrap().plan_on_start(), "it asks for plan mode");
+    assert!(!set.get(other).unwrap().plan_on_start(), "the other asks for nothing");
+    assert_eq!(
+        set.get(planning).unwrap().mode(),
+        SessionModeChoice::Auto,
+        "its execution mode stays"
+    );
+    let saved = set.saved_snapshot(PROJECT).unwrap();
+    let origin = |id: &str| {
+        saved
+            .tabs
+            .iter()
+            .find(|t| t.provider_session_id == id)
+            .unwrap()
+            .plan_origin
+    };
+    assert_eq!(
+        origin("s-plan"),
+        Some(SessionModeChoice::Auto),
+        "the file still says it planned"
+    );
+    assert_eq!(origin("s-other"), None);
+    set.reset(planning).expect("a failed tab starts over");
+    assert!(
+        set.get(planning).unwrap().plan_on_start(),
+        "started again, it plans first"
+    );
+}
+
+/// A failed restore's tab given back empty lets the saved record's plan step go with it.
+#[test]
+fn a_discarded_restore_leaves_no_plan_step_on_the_emptied_tab() {
+    let mut set = set();
+    let tab = set.active();
+    let t = set.get_mut(tab).unwrap();
+    t.plan_on_start = true;
+    t.backend = TabBackend::Failed {
+        reason: "refused".into(),
+    };
+    set.discard_failed_restore(tab, Some((SessionModeChoice::Auto, AgentId::Claude)));
+    assert!(
+        !set.get(tab).unwrap().plan_on_start(),
+        "the emptied tab asks for nothing"
+    );
+}

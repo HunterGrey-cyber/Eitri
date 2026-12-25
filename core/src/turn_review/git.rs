@@ -33,6 +33,7 @@
 //! completion lists a project's names through [`user_read_only`] too, for the same reason.
 
 use crate::child_wait::wait_until;
+use agent::jsonrpc_link::keep_absolute_path;
 use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
 use std::os::unix::ffi::OsStrExt;
@@ -98,7 +99,8 @@ impl GitError {
 /// with `index` as its index file when given. Add the subcommand and its arguments, then hand it
 /// to [`run`].
 ///
-/// - The environment is cleared and rebuilt from `PATH` and `HOME` (inherited), `LC_ALL=C`, the
+/// - The environment is cleared and rebuilt from `PATH` (its absolute entries, so `git` is never one
+///   the work tree holds: [`keep_absolute_path`]) and `HOME` (inherited), `LC_ALL=C`, the
 ///   switches that turn the global and system config, the credential prompt and a partial clone's
 ///   fetch of a missing object off, the fixed identity, and `GIT_INDEX_FILE` when `index` is given.
 ///   Nothing else of the caller's environment reaches git.
@@ -158,6 +160,7 @@ fn isolated(current_dir: &Path) -> Command {
         .env("GIT_COMMITTER_NAME", IDENTITY_NAME)
         .env("GIT_AUTHOR_EMAIL", IDENTITY_EMAIL)
         .env("GIT_COMMITTER_EMAIL", IDENTITY_EMAIL);
+    keep_absolute_path(&mut cmd);
     cmd.current_dir(current_dir);
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     cmd.process_group(0);
@@ -181,13 +184,15 @@ pub const REPOSITORY_SELECTION_VARS: [&str; 8] = [
 /// A git command run in the user's own environment, for the read-only questions only: the global
 /// excludes file, and a project's common git directory. `dir` is its current directory, and the
 /// repository is found from there alone ([`REPOSITORY_SELECTION_VARS`] are removed); the user's
-/// config and every other variable still apply. Nothing built here may add, commit, write a ref
+/// config and every other variable still apply, `PATH` with its absolute entries only
+/// ([`keep_absolute_path`]). Nothing built here may add, commit, write a ref
 /// or touch an index.
 pub fn user_read_only(dir: &Path) -> Command {
     let mut cmd = Command::new("git");
     for name in REPOSITORY_SELECTION_VARS {
         cmd.env_remove(name);
     }
+    keep_absolute_path(&mut cmd);
     cmd.current_dir(dir);
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     cmd.process_group(0);
@@ -485,6 +490,49 @@ mod tests {
         }
     }
 
+    /// Every git here runs in the project: one the project holds is not taken for it, and with none anywhere else the
+    /// run fails as it does where git is not installed.
+    #[test]
+    fn a_git_the_project_holds_is_never_run() {
+        use std::os::unix::fs::PermissionsExt;
+        const CASE: &str = "EITRI_GIT_PATH_CASE";
+        let Some(root) = std::env::var_os(CASE).map(PathBuf::from) else {
+            let root = crate::test_scratch_dir::ScratchDir::new("git", "path");
+            for elsewhere in ["with-git", "without"] {
+                let path = format!(":bin:{}", root.join(elsewhere).display());
+                let vars = [(CASE, root.as_os_str()), ("PATH", OsStr::new(&path))];
+                assert!(!agent::testkit::environment::in_child(
+                    &vars.map(|(name, value)| (name, Some(value)))
+                ));
+            }
+            return;
+        };
+        for dir in ["project", "project/bin", "with-git", "without"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+            if dir != "without" {
+                let git = root.join(dir).join("git");
+                std::fs::write(&git, format!("#!/bin/sh\necho {dir}\n")).unwrap();
+                std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        }
+        let project = root.join("project");
+        for cmd in [
+            user_read_only(&project),
+            command(&project, &project, None, None),
+            init_bare(&project.join("shadow")),
+        ] {
+            let said = match run(cmd, Duration::from_secs(20)) {
+                Ok(out) => String::from_utf8(out.stdout).unwrap(),
+                Err(e) => e.to_string(),
+            };
+            let expected = match std::env::var("PATH").unwrap().ends_with("without") {
+                true => "git could not be started: No such file or directory (os error 2)",
+                false => "with-git\n",
+            };
+            assert_eq!(said, expected);
+        }
+    }
+
     #[test]
     fn excludes_resolution_obeys_the_remaining_budget() {
         assert!(matches!(
@@ -524,10 +572,9 @@ mod tests {
         .iter()
         .map(|s| s.to_string())
         .collect();
-        for name in ["PATH", "HOME"] {
-            if std::env::var_os(name).is_some() {
-                expected.push(name.to_string());
-            }
+        expected.push("PATH".to_string());
+        if std::env::var_os("HOME").is_some() {
+            expected.push("HOME".to_string());
         }
         expected.sort();
         assert_eq!(names, expected);

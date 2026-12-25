@@ -30,7 +30,7 @@
 //! project, whose own [`resolve`] would take the value for the user's, so the start drops a private
 //! copy's path ([`is_private_copy`]).
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -86,7 +86,7 @@ pub enum Choice {
     /// launcher's own choice, never Eitri's to overwrite.
     Inherited(PathBuf),
     /// The user's own `PATH` nvim is new enough, or nothing usable was found anywhere -- either way
-    /// the fork's own default lookup for plain `"nvim"` is exactly right, and it reports its own
+    /// the fork's own lookup of plain `"nvim"`, on the `PATH` of [`editor_path`], is right, and it reports its own
     /// version error when there is one to report.
     Path,
     /// The newest Eitri-private copy: the `PATH` nvim was too old or absent, and at least one
@@ -343,7 +343,21 @@ fn list_private_candidates(root: &Path) -> Vec<(String, PathBuf)> {
         .collect()
 }
 
-/// A `which`-style `PATH` walk for an executable literally named `nvim`: the first `PATH` entry
+/// The `PATH` the editor's nvim child must be given last, when the one it would have (the last in `env`, what the window
+/// sets on it, else `inherited`, this process's) has an empty or relative entry: the fork looks a bare `nvim` up on it
+/// from the project. The rule is `agent::jsonrpc_link::child_path`'s, but an entry that is not UTF-8 goes too, because
+/// the fork takes text only. `None` when every entry is absolute: the child's stays as it is.
+pub fn editor_path(env: &[(String, String)], inherited: Option<&OsStr>) -> Option<String> {
+    let own = env.iter().rev().find(|(name, _)| name == "PATH");
+    let path = own.map(|(_, value)| OsStr::new(value)).or(inherited);
+    let kept = agent::jsonrpc_link::child_path(path)?;
+    let text = std::env::join_paths(std::env::split_paths(&kept).filter(|dir| dir.to_str().is_some())).ok()?;
+    let text = agent::jsonrpc_link::child_path(Some(&text)).unwrap_or(text);
+    text.into_string().ok()
+}
+
+/// A `which`-style walk of the `PATH` the editor's nvim gets ([`editor_path`]) for an executable literally named
+/// `nvim`, so the file asked for its version is the one the fork's own lookup starts: the first entry
 /// holding a file at `<dir>/nvim` this process can execute. No `$PATHEXT` handling -- this crate
 /// does not compile off unix (this crate's own top-level doc).
 ///
@@ -353,19 +367,20 @@ fn list_private_candidates(root: &Path) -> Vec<(String, PathBuf)> {
 /// (`current_dir(project)`, fork `src/bridge/command.rs:79-89`) -- so a relative match here could
 /// name a different file from the one that actually runs.
 fn which_nvim(path_var: Option<&OsStr>) -> Option<PathBuf> {
-    let path_var = path_var?;
-    std::env::split_paths(path_var).find_map(|dir| {
-        if !dir.is_absolute() {
-            return None;
-        }
-        let candidate = dir.join("nvim");
-        is_executable_file(&candidate).then_some(candidate)
-    })
+    let searched = editor_path(&[], path_var).map(OsString::from);
+    std::env::split_paths(searched.as_deref().or(path_var)?)
+        .map(|dir| dir.join("nvim"))
+        .find(|candidate| is_executable_file(candidate))
 }
 
+/// Whether `path` is a regular file this process may execute: the lookup of a bare name passes over one whose execute
+/// bits are another user's.
 fn is_executable_file(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+    use std::os::unix::ffi::OsStrExt;
+    path.is_file()
+        && std::ffi::CString::new(path.as_os_str().as_bytes())
+            // SAFETY: the name is NUL-terminated, and `access` only checks this process's permission.
+            .is_ok_and(|name| unsafe { libc::access(name.as_ptr(), libc::X_OK) } == 0)
 }
 
 /// Above this many bytes of `<path> --version`'s stdout, [`version_of_binary`] stops reading:
@@ -396,11 +411,11 @@ const VERSION_PROBE_MAX_OUTPUT_BYTES: u64 = 4096;
 ///
 /// The reader thread is **not joined**: it ends at end-of-file or the cap, which may be after this
 /// function returns when such a copy is held, and it owns nothing but the pipe's read end. This
-/// never touches this process's own environment -- no `.env`/`.env_clear` call, so `Command::spawn`
-/// inherits `environ` directly at `exec` time rather than reading it through `getenv` -- which is
+/// reads this process's environment only before the spawn, on the caller's thread and through the
+/// standard library, which locks it against its own `set_var` -- which is
 /// what makes `main()`'s later `unsafe { std::env::set_var(NEOVIM_BIN_ENV, ..) }` (documented at
 /// that call site) safe even if a probe's reader from an earlier `resolve()` call is still
-/// outstanding: nothing here ever calls `getenv`/`setenv` concurrently with it.
+/// outstanding: that thread never touches the environment.
 fn version_of_binary(path: &Path) -> Option<(u64, u64, u64)> {
     version_of_binary_within(path, VERSION_PROBE_TIMEOUT)
 }
@@ -423,7 +438,10 @@ fn version_of_binary_with_wait(
         &mut std::process::Child,
     ) -> Result<Vec<u8>, std::sync::mpsc::RecvTimeoutError>,
 ) -> Option<(u64, u64, u64)> {
-    let mut child = std::process::Command::new(path)
+    let mut command = std::process::Command::new(path);
+    // A wrapper may call the real editor by name, and the editor's own start gives it this `PATH` (`editor_path`).
+    agent::jsonrpc_link::keep_absolute_path(&mut command);
+    let mut child = command
         .arg("--version")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
@@ -534,7 +552,8 @@ mod tests {
             on_path: PathNvim::Absent,
         };
         assert_eq!(choice.running_version(None), Some((0, 13, 0)));
-        assert_eq!(Choice::Path.running_version(None), None, "no PATH, no nvim to ask");
+        let empty = Some(OsStr::new("/does/not/exist"));
+        assert_eq!(Choice::Path.running_version(empty), None, "no nvim on PATH to ask");
     }
 
     use super::*;
@@ -912,7 +931,6 @@ mod tests {
 
         let path_var = std::env::join_paths([&non_exec_dir, &empty_dir, &real_dir]).unwrap();
         assert_eq!(which_nvim(Some(&path_var)), Some(nvim_path));
-        assert_eq!(which_nvim(None), None);
 
         let _ = std::fs::remove_dir_all(&scratch);
     }
@@ -959,12 +977,68 @@ mod tests {
         let path_var = std::env::join_paths([OsStr::new(""), relative_dir.as_os_str(), scratch.as_os_str()]).unwrap();
         assert_eq!(which_nvim(Some(&path_var)), Some(absolute_nvim));
 
-        // With nothing absolute at all, the whole walk must find nothing rather than fall back to
-        // a relative match.
+        // With nothing absolute at all, the walk is the child's: the system's own directories, never a relative match.
         let relative_only = std::env::join_paths([OsStr::new(""), relative_dir.as_os_str()]).unwrap();
-        assert_eq!(which_nvim(Some(&relative_only)), None);
+        let system = which_nvim(Some(OsStr::new("/usr/bin:/bin")));
+        assert_eq!(which_nvim(Some(&relative_only)), system);
+        assert_eq!(which_nvim(None), system);
 
         let _ = std::fs::remove_dir_all(&scratch);
+    }
+
+    /// The editor's child gets the last `PATH` the window sets on it, else this process's, cut to its absolute entries;
+    /// one of absolute entries only is not touched, whatever its bytes.
+    #[test]
+    fn the_editors_path_keeps_its_absolute_entries() {
+        use std::os::unix::ffi::OsStrExt;
+        let set = |path: &str| {
+            [
+                ("PATH".to_owned(), path.to_owned()),
+                ("TERM".to_owned(), "x".to_owned()),
+            ]
+        };
+        let of = |env: &[(String, String)], inherited: &[u8]| editor_path(env, Some(OsStr::from_bytes(inherited)));
+        assert_eq!(of(&set("/shim:.:/usr/bin:"), b"/a").as_deref(), Some("/shim:/usr/bin"));
+        assert_eq!(of(&set("/shim:/usr/bin"), b".:/a"), None);
+        assert_eq!(of(&[], b"rel::/opt/bin/").as_deref(), Some("/opt/bin/"));
+        assert_eq!(of(&[], b".").as_deref(), Some("/usr/bin:/bin"));
+        assert_eq!(of(&[], b"/a\xff:/b"), None);
+        assert_eq!(of(&[], b"/a\xff:.:/b").as_deref(), Some("/b"));
+        assert_eq!(of(&[], b"/a\xff:.").as_deref(), Some("/usr/bin:/bin"));
+    }
+
+    /// The file whose version is read is the one a child's own lookup of the bare name starts, with a file it may not
+    /// execute and one of a relative entry before it.
+    #[test]
+    fn the_nvim_asked_for_its_version_is_the_one_started() {
+        let scratch = crate::test_scratch_dir::ScratchDir::new("nvim", "same");
+        let programs = [("rel", 0o755), ("barred", 0o601), ("first", 0o755), ("second", 0o755)];
+        for (dir, mode) in programs {
+            std::fs::create_dir_all(scratch.join(dir)).unwrap();
+            let nvim = scratch.join(dir).join("nvim");
+            let made = std::process::Command::new("sh")
+                .args([
+                    "-c",
+                    "printf '#!/bin/sh\\necho \"$0\"\\n' > \"$1\" && chmod \"$2\" \"$1\"",
+                    "sh",
+                ])
+                .arg(&nvim)
+                .arg(format!("{mode:o}"))
+                .status();
+            assert!(made.unwrap().success());
+        }
+        let at = |dir: &str| scratch.join(dir).display().to_string();
+        let path = format!(":rel:{}:{}:{}", at("barred"), at("first"), at("second"));
+        let started = std::process::Command::new("nvim")
+            .current_dir(&*scratch)
+            .env("PATH", editor_path(&[], Some(OsStr::new(&path))).unwrap())
+            .output()
+            .unwrap();
+        let started = String::from_utf8(started.stdout).unwrap();
+        assert_eq!(
+            which_nvim(Some(OsStr::new(&path))),
+            Some(PathBuf::from(started.trim_end()))
+        );
     }
 
     #[test]

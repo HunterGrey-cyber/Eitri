@@ -8,6 +8,7 @@ import { bypassYesCounts } from "../modeKey";
 import { renderMarkdownRevealed } from "../markdown";
 import { revealedText } from "../revealHidden";
 import { NO_TEXT_ASSIST } from "../textField";
+import { isLetter, TypedWords } from "../app/typedWords";
 
 export type PlanDockHandle = {
   key: (event: KeyboardEvent<HTMLElement>) => void;
@@ -27,10 +28,19 @@ type Props = {
   active: boolean;
   /** The page's arrival guard: a key pressed or held as the plan arrived decides nothing. */
   blocked: () => boolean;
+  /** Whether the click that is told now counts; the page says why where it does not. `turns`: it answers nothing. */
+  mayClick?: (turns?: boolean) => boolean;
+  /** The keys that lead here, said while the dock does not have them. */
+  wayIn?: string | null;
   onActivate: () => void;
   /** Esc on the actions: the panel goes back to BROWSE, the plan still waiting. */
   onBrowse?: () => void;
   onHelp?: () => void;
+  /** The dock took the keys by itself as it appeared, or by a click: a letter is a word's then and moves nothing
+   *  (`isLetter`). Who came here by a key has the letters too. */
+  byItself?: boolean;
+  /** Words typed here are for the message box: it takes them and the keys. `false` when it cannot. */
+  onWords?: (words: string, lone: boolean) => boolean;
   /** Says why a key did nothing (an Enter pressed too soon after another key). */
   onRefused?: (why: string) => void;
   /** Whether this plan still waits in its tab, read from the page as it is now (see `QuestionDock`). */
@@ -59,7 +69,7 @@ const LINE_PX = 40;
  *  or pressed as it arrived, and Enter only once the dock has been on screen and no other key was pressed for the
  *  bypass prompt's guard. */
 export const PlanDock = forwardRef<PlanDockHandle, Props>(function PlanDock(
-  { tab, record, origin, draft, active, blocked, onActivate, onBrowse, onHelp, onRefused, stillWaiting }, ref) {
+  { tab, record, origin, draft, active, blocked, mayClick = () => !blocked(), wayIn = null, onActivate, onBrowse, onHelp, byItself = false, onWords, onRefused, stillWaiting }, ref) {
   const actions = planActions(origin);
   const [focus, setFocus] = useState(0);
   const [feedbackOpen, setFeedbackOpen] = useState(() => (draft ?? "") !== "");
@@ -84,12 +94,16 @@ export const PlanDock = forwardRef<PlanDockHandle, Props>(function PlanDock(
    *  the keys here (Enter on the plan's row, `i`) and the one after it are not a decision on the plan. */
   const restart = () => { openedAt.current = lastKeyAt.current = performance.now(); };
   const pendingG = useRef(false);
+  const [typed] = useState(() => new TypedWords());
+  /** How far the plan was scrolled before the keys that may turn out to be words. */
+  const beforeWords = useRef(0);
   const ids = useId();
   useLayoutEffect(() => {
     const frame = requestAnimationFrame(() => { openedAt.current = performance.now(); });
     return () => cancelAnimationFrame(frame);
   }, []);
   useLayoutEffect(() => {
+    typed.reset();
     if (active) restart();
     // Taken back to BROWSE, the dock comes back on Keep planning, never on an approval left focused.
     else setFocus(0);
@@ -153,6 +167,22 @@ export const PlanDock = forwardRef<PlanDockHandle, Props>(function PlanDock(
     const afterG = pendingG.current;
     pendingG.current = intent.type === "g" && !afterG;
     // A modified Enter or Space is not the dock's, and must not press a button either.
+    if (!inField && onWords !== undefined) {
+      // Digits and the space decide nothing here and stay unanswered, but a sentence may begin with them.
+      const word = typed.key(event.nativeEvent, /^[\d ]$/.test(event.key) || (!["none", "swallow"].includes(intent.type) && !(byItself && isLetter(event.key))) ? "key" : "none", false, now);
+      if (word.to === "box") { if (word.first) beforeWords.current = body.current?.scrollTop ?? 0; }
+      else {
+        event.stopPropagation();
+        event.preventDefault();
+        if (word.to !== "composer") return;
+        pendingG.current = false;
+        if (!onWords(word.words, word.lone)) typed.drop();
+        // What the words' first keys did is undone.
+        setFocus(0);
+        if (!word.lone && word.words.length > 1 && body.current) body.current.scrollTop = beforeWords.current;
+        return;
+      }
+    }
     if (intent.type === "none") { if (!inField && (event.key === "Enter" || event.key === " ")) event.preventDefault(); return; }
     event.stopPropagation();
     event.preventDefault();
@@ -207,8 +237,9 @@ export const PlanDock = forwardRef<PlanDockHandle, Props>(function PlanDock(
           taken.current = true;
           setSent(true);
         } else {
-          // The plan still waits: the dock is as it was, the feedback included, and the keys are back on it.
+          // The plan still waits: the dock is as it was, the feedback included, and the keys it still has are on it.
           setError(payload.error);
+          if (!active) return true;
           if (feedbackOpen) setTimeout(() => field.current?.focus({ preventScroll: true }), 0);
           else root.current?.focus({ preventScroll: true });
         }
@@ -223,6 +254,7 @@ export const PlanDock = forwardRef<PlanDockHandle, Props>(function PlanDock(
     ? `waiting for ${waitingCalls} ${waitingCalls === 1 ? "call" : "calls"} to finish`
     : sending !== null || record.state.kind === "answering" ? "sending…" : sent ? "Answer sent" : feedbackLimit || error;
   return <div ref={root} className="plan-dock" role="group" aria-label="Plan for review" tabIndex={0}
+    data-prompt={`${tab}:${record.interactionId}:${record.seq}:${record.planSha256}`}
     data-active={active} onKeyDown={key} aria-activedescendant={`${ids}a${focus}`}
     onFocus={(e) => { if (!root.current?.contains(e.relatedTarget as Node | null)) restart(); onActivate(); }}>
     <div className="plan-head">Plan for review</div>
@@ -240,10 +272,10 @@ export const PlanDock = forwardRef<PlanDockHandle, Props>(function PlanDock(
       {/* The buttons never hold the keys (the dock does), so no key reaches one past the dock's guard; a click still
           presses it. */}
       {actions.map((action, i) => <button type="button" key={action.choice} id={`${ids}a${i}`} className="plan-action"
-        data-choice={action.choice} data-focused={i === focus} aria-current={i === focus} tabIndex={-1}
+        data-choice={action.choice} data-answer={action.choice} data-focused={i === focus} aria-current={i === focus} tabIndex={-1}
         disabled={busy || record.unsupportedReason !== null}
         onMouseDown={(e) => e.preventDefault()}
-        onClick={() => { onActivate(); setFocus(i); if (!blocked()) activate(i); }}>
+        onClick={() => { if (!mayClick()) return; onActivate(); setFocus(i); activate(i); }}>
         <span aria-hidden="true">{i === focus ? "▌" : " "}</span>{action.label}
       </button>)}
     </div>
@@ -251,9 +283,11 @@ export const PlanDock = forwardRef<PlanDockHandle, Props>(function PlanDock(
       <textarea {...NO_TEXT_ASSIST} ref={field} aria-label="What to change in the plan (optional)" value={feedback}
         disabled={busy} placeholder="What should Claude change? (optional)"
         onChange={(e) => setFeedback(e.target.value)} />
-      <button type="button" className="plan-send" tabIndex={-1} onMouseDown={(e) => e.preventDefault()} disabled={busy || feedbackTooLong} onClick={() => { onActivate(); if (!blocked()) send("keep_planning"); }}>Send</button>
+      <button type="button" className="plan-send" data-answer="send" tabIndex={-1} onMouseDown={(e) => e.preventDefault()} disabled={busy || feedbackTooLong} onClick={() => { if (!mayClick()) return; onActivate(); send("keep_planning"); }}>Send</button>
     </div>}
-    <div className="plan-hint">Tab/h/l choose · Enter select · j/k Ctrl-d/u gg/G scroll · F1 keys{feedbackOpen ? " · Ctrl+Enter send feedback · Esc back" : ""}</div>
+    {/* As in the question's box: these only while the box has the keys, else the way here, and the space stays. */}
+    <div className="plan-hint dock-hint">{!active && wayIn !== null && <div className="way-in">{wayIn} to review by key</div>}
+      <div className="dock-keys" style={{ visibility: active ? undefined : "hidden" }}>{byItself ? "Tab/←/→ choose · Enter select · ↑/↓ Ctrl-d/u" : "Tab/h/l choose · Enter select · j/k Ctrl-d/u gg/G"} scroll · F1 keys{feedbackOpen ? " · Ctrl+Enter send feedback · Esc back" : ""}</div></div>
     <div className="plan-footer" role="status">{status && text(status)}</div>
   </div>;
 });

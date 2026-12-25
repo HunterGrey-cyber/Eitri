@@ -389,6 +389,7 @@ pub(crate) fn build_chat_page(
     // Its own content manager: a manager shared between two pages would deliver one page's messages to
     // the other page's handler too, and the handler is what says which view a message came from.
     let content_manager = UserContentManager::new();
+    content_manager.add_script(&crate::page_primary::chat_selection_script());
     // A CSP floor the page cannot loosen, plus a network backstop behind it -- see
     // `panel_content_security_policy` and `PANEL_NETWORK_PROXY_URI`'s doc comments.
     let builder = WebView::builder()

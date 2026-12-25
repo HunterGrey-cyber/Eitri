@@ -69,10 +69,14 @@ export function growHeight(scrollHeight: number, panelHeight: number): number {
   return Math.min(scrollHeight, Math.floor(panelHeight * 0.4));
 }
 
-/** The queue comes back first, then whatever is in the box: the queued messages were written first. */
-export function mergeTaken(texts: string[], current: string): string {
+/** The queue comes back first, then whatever is in the box: the queued messages were written first. A `!` line
+ *  never leads words typed as a prompt: Enter would run the whole box as the line. So parts that begin with one and
+ *  hold such words are put with the words first and the lines after, each kind in its own order. */
+export function mergeTaken(texts: string[], current: string, between = "\n\n"): string {
   const parts = current.trim() === "" ? texts : [...texts, current];
-  return parts.join("\n\n");
+  const words = parts.filter((part) => !part.startsWith("!"));
+  if (words.length === 0 || words[0] === parts[0]) return parts.join(between);
+  return [...words, ...parts.filter((part) => part.startsWith("!"))].join(between);
 }
 
 /** Every chord `Composer`'s `onKeyDown` (and `App`'s INPUT branch, for `Esc` and

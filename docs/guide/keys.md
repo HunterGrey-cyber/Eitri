@@ -1056,12 +1056,23 @@ What the list shows is in [Codex and other agents](agents.md#background-tasks-an
 ### Claude's questions
 
 When Claude asks you a multiple-choice question, a question box replaces the message box until you answer it, and
-these keys work there. In BROWSE the activity line reads `⚑ Claude has a question — i to answer`, and `i` goes back
+these keys work there. While you are typing a message it waits above the message box instead and takes no key. In BROWSE the activity line reads `⚑ Claude has a question — i to answer`, and `i` goes back
 to the box.
+
+When the box came up by itself, or you clicked into it, only the arrows, `Home` and `End`, `Tab`, the digits, `Space`, `Enter` and `Esc` work in it. A letter
+goes to the message box, `h`, `j`, `k`, `l` and `n` included, so a short `k` is a message and not a move. These letters are the
+box's once you have gone to it by key, `Ctrl+k`, then `i`, and until you click. While the question does not have the
+keys, `i` leads to the message box after a click anywhere in the panel, also in the conversation, and so does an `Enter`
+after letters. Its line then says `Esc, then i to answer by key`. In a question that has the keys `Esc` cancels it.
+
+A sentence typed there is not an answer, except on the row `Type something`. At its first letter that is no key of the box, the message box comes back with
+the keys and with what you have typed, and what those keys did in the question is undone. If you went to the
+question by key, `i` pressed first goes to the message box and is not typed, as in BROWSE. The question keeps waiting, and the activity line reads `Esc,
+then i to answer`.
 
 | keys | what they do |
 |---|---|
-| `1` ... `9` | pick that row and stay on the question; the rows after the options are `Type something` (your own answer) and `Chat about this`, whose number only moves the cursor to it |
+| `1` ... `9` | pick that row and stay on the question; the rows after the options are `Type something` (your own answer) and `Chat about this`, whose number only moves the cursor to it. From another row, the number of `Type something` opens its field: what you type next is your answer |
 | `j` / `k`, or `Down` / `Up` | move between the options |
 | `Home` / `End` | the first / the last option |
 | `Space` | pick the option under the cursor and stay on the question (in one that takes several answers, select or clear it); on `Chat about this`, `Submit answers` or `Cancel` it does nothing |
@@ -1070,7 +1081,7 @@ to the box.
 | `Ctrl+Enter` | send every answer, or show which questions are still unanswered |
 | `n` | add notes to an option that shows a preview |
 | `Ctrl+g` | edit the answer you are typing under `Type something` in Neovim |
-| `Ctrl+k` | back to the conversation; the question keeps waiting |
+| `Ctrl+k` | back to the conversation; the question keeps waiting. From there `Ctrl+j` goes to the message box, `i` to the question |
 | `Up` | from the typed answer, back to the options |
 | `Esc` | in a typed answer, back to the options; anywhere else, cancel the question, which stops the turn |
 | `F1` | the list of keys |
@@ -1081,13 +1092,16 @@ questions in [Codex and other agents](agents.md#claudes-questions).
 ### Claude's plan
 
 When Claude Code has a plan for you, a plan box replaces the message box until you decide, and these keys work there.
-In BROWSE the activity line reads `⚑ plan needs review — i to review`, and `i` goes back to the box.
+In BROWSE the activity line reads `⚑ plan needs review — i to review`, and `i` goes back to the box. As with a question,
+a sentence typed there goes to the message box and decides nothing, and in a box that came up by itself, or that you clicked into, every letter does.
+The letters in this table work once you have gone to the box by key, `Ctrl+k`, then `i`, and until you click. After a click
+anywhere in the panel `i` leads to the message box; `Esc`, then `i` leads back here.
 
 | keys | what they do |
 |---|---|
-| `Tab` / `Shift+Tab`, or `l` / `h` | the next / the previous choice: `Keep planning`, `Approve (Manual)`, `Approve (Auto)`, and `Approve and keep Bypass` when plan mode started from Bypass |
+| `Tab` / `Shift+Tab`, `Right` / `Left`, or `l` / `h` | the next / the previous choice: `Keep planning`, `Approve (Manual)`, `Approve (Auto)`, and `Approve and keep Bypass` when plan mode started from Bypass |
 | `Enter` | the focused choice; on `Keep planning`, open the feedback field |
-| `j` / `k`, `Ctrl+d` / `Ctrl+u`, `gg` / `G` | scroll the plan |
+| `j` / `k` or `Down` / `Up`, `Ctrl+d` / `Ctrl+u`, `gg` / `G` or `Home` / `End` | scroll the plan |
 | `Ctrl+Enter` | in the feedback field: send it, and Claude plans again |
 | `Esc` | in the feedback field: back to the choices, with what you typed kept; anywhere else: back to BROWSE, the plan still waiting |
 | `F1` | the list of keys |
@@ -1096,7 +1110,7 @@ In BROWSE the activity line reads `⚑ plan needs review — i to review`, and `
 while a key held from before is down, and not right after another key. One that does not count says `Enter again
 after a pause: the plan takes only an Enter pressed on its own`. No number or letter decides anything, and a held
 key's repeat never does. The choices are buttons too, and a click on one counts once the box has been up for a
-moment. `Esc` decides nothing: the plan waits until you choose. More on plans in
+moment and you have moved the mouse a little since. `Esc` decides nothing: the plan waits until you choose. More on plans in
 [Codex and other agents](agents.md#plan-mode).
 
 ### The sessions list and the pickers
@@ -1154,8 +1168,13 @@ then 1-3` when the cursor is elsewhere).
 | BROWSE | a HINT label on one of a card's buttons | that card |
 
 Entering highlights no button. With no card waiting, `Alt-n` says `no card waiting`; with only a question waiting it points
-there (`a question waits — j to it, Enter`), because questions have their own box and are not in the ring. `Alt-n` and
-`Alt-p` cannot be rebound.
+there (`a question waits — j to it, Enter`; from the message box, `a question waits — Esc, then i`; in the question box,
+`no card waiting — the question has the keys`), because questions
+have their own box and are not in the ring. `Alt-n` and `Alt-p` cannot be rebound.
+
+**With the mouse** a click on a button answers the card. A card, a question or a plan may come up or slide right
+under the mouse, so its buttons take a click only after you have moved the mouse a little, and the second click of a
+double click answers nothing. The band says why, for example `move the pointer first: this answer came under it`.
 
 **In card mode** the card takes an accent ring, its buttons show their digits, and the band's mode block reads `CARD`
 (`CD` when the panel is narrow). In a narrow panel a refused key's note takes the room of the mode's word and then of
@@ -1172,13 +1191,15 @@ there (`a question waits — j to it, Enter`), because questions have their own 
 | `Alt-n` / `Alt-p` | go to the next / the previous waiting card; this one keeps waiting |
 | `j` `k`, `Ctrl+d` `Ctrl+u` | scroll a card taller than the view |
 | `F1` | leave card mode and show the list of keys at this section |
-| any other key | refused, and the band names the card's digits: `a: letters never answer a card — 1-3, or h/l then Enter; Esc leaves`. `Shift+Tab` says to answer or leave the card first; `Ctrl+g` says to leave card mode first |
+| any other character | typed in the message box, which gets the keys and all that follows; the card keeps waiting |
+| any other key | refused, and the band names the card's digits: `F5: not a card-mode key — 1-3, or h/l then Enter; Esc leaves`. `Shift+Tab` says to answer or leave the card first; `Ctrl+g` says to leave card mode first |
 
 **Armed, and the quarter second.** A digit or `Enter` answers only once card mode is *armed*: 300 ms after you entered,
 after the card has been drawn, after an arrival in the card's tab, and after any key in card mode that did not answer.
 The digits are dim until then and lit once armed. A digit pressed too early says `1: card arming — press again`. Even
 then the answer waits a quarter of a second, and any other key that arrives in that time cancels it
-(`answer cancelled: another key followed`) and re-arms card mode. So `1. do x` typed into card mode answers nothing.
+(`answer cancelled: another key followed`) and re-arms card mode, or takes you to the message box if it is a character the
+card has no key for. So `1. do x` typed quickly into card mode answers nothing: `. do x` is in the message box.
 A held key's repeat, a key replayed after the panel lost the keys, and a digit with a modifier held (`Shift+1` says
 `digits answer without Shift`) never answer. The answer goes to the card that held card mode, and only while it is
 still waiting; if what the card offers changes (a saved rule appears, goes or is replaced), card mode ends with `card
@@ -1187,15 +1208,16 @@ changed — Alt-n or Enter again`.
 **Leaving.** After an answer you are back where you came from: the box, with the caret where it was, or BROWSE on the
 row you left. It never moves on to the next card; when more wait, the band says `2 more waiting — Alt-n`. Card mode also
 ends, the card unanswered, when the card is answered somewhere else (a click, your phone) or withdrawn, when you switch
-tab, and when anything else takes the keys: a float over the panel, the list of keys, the review, a `y/n` question or a
+tab, when you type a character the card has no key for or click beside its buttons, and when anything else takes the
+keys: a float over the panel, the list of keys, the review, a `y/n` question or a
 pick. A `gd` or `gf` answer that arrives while card mode holds the keys opens nothing: the band says
 `gd: press Esc to leave the card first` (or names the one place found), and after `Esc` you press `gd` or `gf` again.
 A card of a session that has ended cannot be answered.
 
 **The old keys.** `a`, `d` and `D` in BROWSE, `]p` and `[p`, and `Ctrl+y` in the box answer nothing. `]p`, `[p` and
 `Ctrl+y` say where the card keys are now; `a`, `d` and `D` say so on a card's row or a tool row a card waits on, and
-elsewhere say they are not a key. A card from an agent's [editor tools](editor-tools.md#cards) goes the same way. The mouse works as it
-always did: a click on a button with the pointer answers; `Enter` or `Space` on a focused button does not. The `y/n`
+elsewhere say they are not a key. A card from an agent's [editor tools](editor-tools.md#cards) goes the same way. With the mouse,
+a click on a button answers, as said above; `Enter` or `Space` on a focused button does not. The `y/n`
 questions Eitri asks (entering Bypass, stopping a turn, closing a tab) are not cards and keep `y` and `n`.
 
 ## HINT

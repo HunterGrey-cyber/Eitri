@@ -814,10 +814,9 @@ impl TabSet {
 
 /// Texts taken back from a send go into the draft ahead of what was typed since, so neither is lost.
 fn put_before_draft(tab: &mut Tab, texts: &[String]) {
-    let mut draft = texts.join("\n\n");
+    let mut parts = texts.to_vec();
     if !tab.draft().is_empty() {
-        draft.push_str("\n\n");
-        draft.push_str(tab.draft());
+        parts.push(tab.draft().to_string());
     }
-    tab.replace_draft(draft);
+    tab.replace_draft(join_draft(parts, "\n\n"));
 }
