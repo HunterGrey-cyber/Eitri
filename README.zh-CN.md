@@ -1,5 +1,5 @@
 [English](README.md) | 简体中文
-<!-- translated-from: README.md sha256=3e8d2fad9c48b3e3f69bbf476f1bfc17ee3689bd93d5cf3ffefb2c26593223e8 -->
+<!-- translated-from: README.md sha256=5e3e2b23402e53ff1505ac7704b38b99425c2ceb7f6042d5e6c9480de155c916 -->
 
 <div align="center">
 
@@ -69,7 +69,11 @@ Eitri 自己不往任何地方发东西（[什么会离开你的机器](docs/kno
 
 ## Eitri 是怎么做出来的
 
-大部分代码由编程 agent（Claude Code 和 Codex）编写。Hunter Grey 定方向，在几种设计之间做选择，在出错代价最大的地方仔细看，发现不对就介入。
+大部分代码是编程 agent 写的：Claude Code、Codex 和 Gemini。做什么、选哪个设计、用什么键，由我来定。我自己每天用 Eitri，所以哪里惹我烦，哪里先修。
+
+让这么多 agent 干出好活，本身就成了另一个项目。我搭了它们干活的这套系统：派任务，把测试分到好几台机器上，在真窗口里试，再把要拍板的事交给我。它建在 [Verdandi](https://github.com/HunterGrey-cyber/verdandi) 上，Eitri 的 Claude 标签页也靠它运行；现在它管的是终端里的 agent。0.5 之后，我想把它做成 Eitri 的插件。
+
+一个人审不完这么多代码，所以先让 agent 互相审，而且审得严。谁写的，谁不能批。凡是碰到权限、信任和你的文件的，都要由另外两家厂商的模型读过；每条意见要么改掉，要么写明为什么不改。
 
 ## 许可证
 

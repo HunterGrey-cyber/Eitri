@@ -936,7 +936,7 @@ def _count_main(paths):
 # characters for each word of its English budget, and its own small budget for the Latin words (keys, commands) that
 # stay in it. A budget goes up only together with a written reason for the change.
 _README_FIRST_SCREEN_WORDS = 100
-_README_WORDS = 520
+_README_WORDS = 640
 _README_L1_WORDS = 220
 _L1_BULLET_WORDS = 30
 _README_ZH_FIRST_SCREEN_LATIN = 40

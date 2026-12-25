@@ -69,8 +69,17 @@ tested enough. What is being tested now: [the 0.4.2 release page](https://github
 
 ## How Eitri is made
 
-Most of the code is written by coding agents, Claude Code and Codex. Hunter Grey sets the direction, chooses between
-designs, reads closely where a mistake would cost the most, and steps in when something is off.
+Coding agents write most of the code: Claude Code, Codex and Gemini. I decide what gets built, choose between designs,
+pick the keys, and use Eitri every day, so what annoys me gets fixed first.
+
+Getting good work out of that many agents turned into a project of its own. I built the system they work in: it hands
+out tasks, spreads the tests over several machines, tries changes in a real window, and brings the decisions to me. It
+stands on [Verdandi](https://github.com/HunterGrey-cyber/verdandi), which also runs Eitri's Claude tabs, and today it
+drives agents in plain terminals. I want to turn it into an Eitri plugin after 0.5.
+
+One person can't review this much code, so the agents review each other first, and strictly. Whoever wrote a change
+never approves it. Anything that touches permissions, trust or your files is read by models from two other vendors, and
+every finding is fixed or answered in writing.
 
 ## Licence
 
