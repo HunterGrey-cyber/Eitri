@@ -55,6 +55,12 @@ It runs only on Linux x86_64 for now (macOS is in progress), and it uses more me
 The installer builds the agent sidecar on your machine (a few minutes, about 1.4 GiB of free disk).
 Eitri sends nothing anywhere on its own ([what leaves your machine](docs/known-issues.md#what-leaves-your-machine)). The rest: [known issues](docs/known-issues.md).
 
+## What is next: 0.5
+
+0.5 is being built every day. It is meant to be the first version that is ready for everyone, and its docs are being
+gone through by hand. The first release candidate is planned for early January, and 0.5.0 after that, once it has been
+tested enough. What is being tested now: [the 0.4.2 release page](https://github.com/HunterGrey-cyber/eitri/releases/tag/v0.4.2).
+
 ## More
 
 - [Docs](https://eitri.cc/docs/): guides, keys, configuration, releases

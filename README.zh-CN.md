@@ -1,5 +1,5 @@
 [English](README.md) | 简体中文
-<!-- translated-from: README.md sha256=83f9bc60de3f4c9bee6150097c66dab7cd7e8a7012504185776255dfd4982d2a -->
+<!-- translated-from: README.md sha256=3e8d2fad9c48b3e3f69bbf476f1bfc17ee3689bd93d5cf3ffefb2c26593223e8 -->
 
 <div align="center">
 
@@ -55,6 +55,11 @@ Eitri 0.4.0 是早期版本，还不稳定：0.x 期间 `init.lua` 的 API 和�
 目前只支持 x86_64 Linux（macOS 版在做），内存占用比原生 Neovide 多。
 安装脚本会在你机器上构建 agent sidecar（几分钟，大约 1.4 GiB 空闲磁盘）。
 Eitri 自己不往任何地方发东西（[什么会离开你的机器](docs/known-issues.zh-CN.md#什么会离开你的机器)）。其余见[已知问题](docs/known-issues.zh-CN.md)。
+
+## 接下来：0.5
+
+0.5 每天都在做。它打算成为第一个谁都能用的版本，文档也在由人逐篇过一遍。
+第一个候选版计划在 1 月初发，0.5.0 在它之后，测试够了再发。现在在测什么：[0.4.2 的发布页](https://github.com/HunterGrey-cyber/eitri/releases/tag/v0.4.2)（英文）。
 
 ## 更多
 
